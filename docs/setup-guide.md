@@ -480,6 +480,8 @@ kubectl get nodes
 # NVIDIA GPU DRA driver
 kubectl get pods -n nvidia-dra-driver-gpu
 # Expected: nvidia-dra-driver-gpu-controller, nvidia-dra-driver-gpu-kubeletplugin — all Running
+kubectl get deviceclass gpu.nvidia.com
+# Expected: the DeviceClass with AGE (created by the driver's Helm chart; GPU ResourceClaims reference it)
 
 # Numaflow components
 kubectl get pods -n numaflow-system

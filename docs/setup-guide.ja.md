@@ -486,6 +486,8 @@ kubectl get nodes
 # NVIDIA GPU 用 DRA driver
 kubectl get pods -n nvidia-dra-driver-gpu
 # 期待値: nvidia-dra-driver-gpu-controller, nvidia-dra-driver-gpu-kubeletplugin — すべて Running
+kubectl get deviceclass gpu.nvidia.com
+# 期待値: DeviceClass が AGE 付きで表示される（ドライバの Helm Chart が作る。GPU の ResourceClaim が名前で指す）
 
 # Numaflow コンポーネント
 kubectl get pods -n numaflow-system

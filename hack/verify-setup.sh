@@ -139,6 +139,14 @@ if [[ "${ENV}" == "baremetal" ]]; then
   else
     fail "[${SEC_GPU_DRA}] nvidia-dra-driver-gpu: controller ${GPU_DRA_CTRL} / kubelet-plugin ${GPU_DRA_PLUGIN} Running (expected >= 1 each)"
   fi
+  # The driver's Helm chart creates this DeviceClass (resources.gpus.enabled).
+  # GPU ResourceClaims name it; without it they stay unallocated and the Pod
+  # stays Pending.
+  if kubectl get deviceclass gpu.nvidia.com >/dev/null 2>&1; then
+    pass "[${SEC_GPU_DRA}] DeviceClass gpu.nvidia.com exists"
+  else
+    fail "[${SEC_GPU_DRA}] DeviceClass gpu.nvidia.com not found"
+  fi
 fi
 
 echo ""
