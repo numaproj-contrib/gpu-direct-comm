@@ -4,6 +4,57 @@ This guide explains how to set up the environments used by gpu-direct-comm. Choo
 
 > 日本語版はこちら: [setup-guide.ja.md](./setup-guide.ja.md)
 
+## Contents
+
+- [Local Cluster](#local-cluster)
+  - [0. Required tools](#0-required-tools)
+  - [1. Prerequisite environment (cluster + Numaflow)](#1-prerequisite-environment-cluster--numaflow)
+    - [1-1. k3d cluster creation](#1-1-k3d-cluster-creation)
+    - [1-2. Numaflow installation](#1-2-numaflow-installation)
+    - [1-3. InterStepBufferService (ISBSvc) creation](#1-3-interstepbufferservice-isbsvc-creation)
+  - [2. gpu-direct-comm environment setup](#2-gpu-direct-comm-environment-setup)
+    - [2-1. Dummy interface creation](#2-1-dummy-interface-creation)
+    - [2-2. DRANET installation](#2-2-dranet-installation)
+    - [2-3. DeviceClass creation](#2-3-deviceclass-creation)
+    - [2-4. whereabouts installation](#2-4-whereabouts-installation)
+    - [2-5. cert-manager installation](#2-5-cert-manager-installation)
+    - [2-6. gpu-direct-comm installation](#2-6-gpu-direct-comm-installation)
+      - [2-6-1. gpu-direct-comm CRD installation](#2-6-1-gpu-direct-comm-crd-installation)
+      - [2-6-2. gpu-direct-comm controller manager deployment](#2-6-2-gpu-direct-comm-controller-manager-deployment)
+      - [2-6-3. webhook-whereabouts-numanetwork build and deployment](#2-6-3-webhook-whereabouts-numanetwork-build-and-deployment)
+      - [2-6-4. DRANET BYODP webhook integration](#2-6-4-dranet-byodp-webhook-integration)
+      - [2-6-5. CoreDNS etcd backend setup](#2-6-5-coredns-etcd-backend-setup)
+  - [3. Verify](#3-verify)
+- [Bare-metal Cluster](#bare-metal-cluster)
+  - [0. Prerequisites](#0-prerequisites)
+    - [0-1. Hardware prerequisites](#0-1-hardware-prerequisites)
+      - [0-1-1. GPU](#0-1-1-gpu)
+      - [0-1-2. d-plane NIC](#0-1-2-d-plane-nic)
+    - [0-2. Required tools](#0-2-required-tools)
+  - [1. Prerequisite environment (cluster, GPU, DRA, Numaflow)](#1-prerequisite-environment-cluster-gpu-dra-numaflow)
+  - [2. gpu-direct-comm environment setup](#2-gpu-direct-comm-environment-setup-1)
+    - [2-1. SR-IOV VF preparation](#2-1-sr-iov-vf-preparation)
+      - [2-1-1. Verify the RDMA-capable NIC is recognized](#2-1-1-verify-the-rdma-capable-nic-is-recognized)
+      - [2-1-2. Check port mode](#2-1-2-check-port-mode)
+      - [2-1-3. Check link state](#2-1-3-check-link-state)
+      - [2-1-4. Check VF creation status](#2-1-4-check-vf-creation-status)
+      - [2-1-5. Change port mode and enable SR-IOV](#2-1-5-change-port-mode-and-enable-sr-iov)
+      - [2-1-6. Create VFs](#2-1-6-create-vfs)
+      - [2-1-7. Make VF creation persistent across reboots](#2-1-7-make-vf-creation-persistent-across-reboots)
+    - [2-2. DRANET installation](#2-2-dranet-installation-1)
+    - [2-3. DeviceClass creation](#2-3-deviceclass-creation-1)
+    - [2-4. whereabouts installation](#2-4-whereabouts-installation-1)
+    - [2-5. cert-manager installation](#2-5-cert-manager-installation-1)
+    - [2-6. gpu-direct-comm installation](#2-6-gpu-direct-comm-installation-1)
+      - [2-6-1. gpu-direct-comm CRD installation](#2-6-1-gpu-direct-comm-crd-installation-1)
+      - [2-6-2. Prepare an image registry](#2-6-2-prepare-an-image-registry)
+      - [2-6-3. gpu-direct-comm controller manager deployment](#2-6-3-gpu-direct-comm-controller-manager-deployment)
+      - [2-6-4. webhook-whereabouts-numanetwork build and deployment](#2-6-4-webhook-whereabouts-numanetwork-build-and-deployment)
+      - [2-6-5. DRANET BYODP webhook integration](#2-6-5-dranet-byodp-webhook-integration)
+      - [2-6-6. CoreDNS etcd backend setup](#2-6-6-coredns-etcd-backend-setup)
+  - [Verify](#verify)
+- [Notes](#notes)
+
 ## Local Cluster
 
 For running the controller and its dependencies against a k3d cluster. This is the standard development workflow.
@@ -641,21 +692,38 @@ After reboot, verify:
 
 ##### 2-1-6. Create VFs
 
+Do this on each worker node. Steps 1, 3 and 4 are commands you run. Step 2 only writes a script file; nothing in it runs until step 3.
+
+**Step 1. Identify the PF and check how many VFs it can have**
+
 ```bash
-# For Ethernet
-## head -1 or -2
+# For Ethernet (head -1 or -2 to select the port)
+# Exclude vN names: once VFs exist, they match the same PCI address as the PF
 PCI_ADDR=$(lspci | grep -i mellanox | head -1 | awk '{print $1}')
-IFACE=$(ls -l /sys/class/net/ | grep "$PCI_ADDR" | awk '{print $9}')
+IFACE=$(ls -l /sys/class/net/ | grep "$PCI_ADDR" | grep -v 'v[0-9]' | awk '{print $9}')
 
 # For InfiniBand (head -1 or -2 to select the ACTIVE device)
 RDMA_DEV=$(ls /sys/class/infiniband/ | head -1)
 IFACE=$(ls /sys/class/infiniband/${RDMA_DEV}/device/net/ | head -1)
 
-# Verify the number of VFs that can be created
+echo ${IFACE}
+# Expected: one PF interface name (e.g. enp106s0f0np0)
 cat /sys/class/net/${IFACE}/device/sriov_totalvfs
+# Expected: the number of VFs that can be created
+```
 
-# Install the VF creation script (the systemd service in 2-1-7 calls the same script)
-# It sets each VF's MAC before binding the VF to the driver (see the note below)
+**Step 2. Install the VF creation script**
+
+The script below is written to `/usr/local/sbin/sriov-vf-create.sh`. Given a PF and a number of VFs, it:
+
+1. removes the existing VFs (for re-creation)
+2. turns off automatic driver binding and creates the VFs
+3. sets a unique MAC on each VF (`02:<lower 3 bytes of the PF MAC>:00:<VF index>`)
+4. turns automatic binding back on and binds each VF to `mlx5_core`
+
+The MAC must be set before the VF is bound to the driver (see the note below). The systemd service in 2-1-7 calls the same script.
+
+```bash
 cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
 #!/bin/bash
 # Usage: sriov-vf-create.sh <PF interface name> <number of VFs>
@@ -683,12 +751,19 @@ for ((n = 0; n < NUMVFS; n++)); do
 done
 EOF
 sudo chmod +x /usr/local/sbin/sriov-vf-create.sh
+```
 
-# Create VFs (2 is sufficient for E2E testing — one per vertex Pod)
-# Existing VFs are removed and re-created, so delete any Pod that uses them first
+**Step 3. Create the VFs with the script**
+
+Existing VFs are removed and re-created, so delete any Pod that uses them first. Two VFs are sufficient for E2E testing (one per vertex Pod).
+
+```bash
 sudo /usr/local/sbin/sriov-vf-create.sh ${IFACE} 2
+```
 
+**Step 4. Confirm the VFs**
 
+```bash
 # Confirm VF network interfaces exist
 ip link show | grep -E 'vf '
 
@@ -709,12 +784,23 @@ cat /sys/class/net/${IFACE}/device/virtfn*/infiniband/*/node_guid
 > - When `sriov_drivers_autoprobe` is 0, not only automatic binding but also **manual bind is rejected with `No such device`**. The script therefore sets it back to 1 before binding. Setting it back to 1 does not bind existing VFs by itself.
 > - For VFs in InfiniBand mode, the GUID is not generated from the MAC (set it with `ip link set <PF> vf <N> node_guid ...`). This procedure has been verified only in Ethernet (RoCE) mode.
 
+> **Note: you do not need to bring the VF links up**
+> - A newly created VF stays `DOWN` on the host. DRANET still publishes it in the ResourceSlice, and brings the link up inside the Pod when it moves the VF there (`nsAttachNetdev` in `pkg/driver/hostdevice.go` of DRANET `v1.3.0-29-g1b7c7e5`). When the Pod is deleted and the VF returns to the host, DRANET brings the link up on the host as well.
+> - A VF that is `DOWN` or `UP` on the host is therefore normal either way. On 2026-11-29, RDMA CM connections between two Pods worked with the VFs on both nodes set `DOWN` beforehand.
+
 Repeat on every worker node that will run gpu-direct workloads.
 
 ##### 2-1-7. Make VF creation persistent across reboots
 
-Without persistence, VFs disappear on reboot. Create a systemd oneshot service on each worker node.
-It creates the VFs with the script from 2-1-6 (`/usr/local/sbin/sriov-vf-create.sh`). Writing to `sriov_numvfs` directly creates VFs whose node GUID is `0` (see the note in 2-1-6):
+Creating the VFs (writing to `sriov_numvfs`) and setting their MACs (`ip link set <PF> vf <N> mac ...`) in 2-1-6 only change the state of the running kernel (sysfs). Neither is stored anywhere, so after a reboot the NIC driver starts again with zero VFs.
+
+A systemd service therefore runs the 2-1-6 script at every boot. The service calls the script instead of writing to `sriov_numvfs` directly, so that the node GUID does not become `0`. If you only write to `sriov_numvfs`, each VF is bound to the driver right after it is created, before it has a MAC, and its GUID stays `0` (see the note in 2-1-6).
+
+**What a oneshot service is.** A systemd service of `Type=oneshot` runs a command once and is done when the command exits; it does not keep a process running like a daemon (sshd, kubelet). Creating VFs is a one-time job per boot, so it is a oneshot service.
+
+Do this on each worker node. Step 1 only writes a file; steps 2 to 4 are commands you run.
+
+**Step 1. Write the unit file**
 
 ```bash
 cat <<EOF | sudo tee /etc/systemd/system/sriov-vf@.service
@@ -731,13 +817,46 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+```
 
-# Identify the PF name (after VF creation, VFs also match the same PCI address — exclude vN suffixes)
+| Line | Meaning |
+|---|---|
+| `sriov-vf@.service` (file name) | `@` makes this a template unit. Enabling `sriov-vf@<PF>.service` passes `<PF>` as `%i` |
+| `After=` / `Wants=network-online.target` | run after the network is up |
+| `Type=oneshot` | run the command once; the service is finished when it exits |
+| `ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2` | the command: the 2-1-6 script, for PF `%i`, with 2 VFs |
+| `RemainAfterExit=yes` | keep the service `active (exited)` after the command exits, so it is not run again during the same boot and its result can be read with `systemctl status` |
+| `WantedBy=multi-user.target` | run it at every boot once `enable`d |
+
+**Step 2. Identify the PF name**
+
+```bash
+# After VF creation, VFs also match the same PCI address — exclude vN suffixes
 # head -1 or -2
 PCI_ADDR=$(lspci | grep -i mellanox | head -1 | awk '{print $1}')
 PF_NAME=$(ls -l /sys/class/net/ | grep "$PCI_ADDR" | grep -v 'v[0-9]' | awk '{print $9}')
+```
 
+**Step 3. Load and enable the service**
+
+```bash
+sudo systemctl daemon-reload
 sudo systemctl enable --now sriov-vf@${PF_NAME}.service
+```
+
+- `daemon-reload` makes systemd read the unit file again. systemd keeps the unit it loaded, so without it a rewritten file (for example, replacing an older version that wrote `sriov_numvfs` directly) has no effect.
+- `enable` registers the service to run at every boot; `--now` also starts it now. On a first install it runs the script, which removes and re-creates the VFs, so delete any Pod that uses them first. If the service is already `active (exited)`, `--now` does not run it again: the VFs created in 2-1-6 stay as they are, and the new `ExecStart` takes effect at the next boot.
+
+**Step 4. Confirm the service**
+
+```bash
+systemctl cat sriov-vf@${PF_NAME}.service | grep ExecStart
+# Expected: ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2
+#   (not "echo 2 > .../sriov_numvfs": that older version brings back node GUID 0 at the next boot)
+systemctl is-enabled sriov-vf@${PF_NAME}.service
+# Expected: enabled
+systemctl status sriov-vf@${PF_NAME}.service --no-pager | grep Active
+# Expected: active (exited)
 ```
 
 #### 2-2. DRANET installation

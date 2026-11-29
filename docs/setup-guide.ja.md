@@ -4,6 +4,57 @@
 
 > このドキュメントは [setup-guide.md](./setup-guide.md)（英語版）の日本語訳です。内容に差異がある場合は英語版を正としてください。
 
+## 目次
+
+- [ローカルクラスタ](#ローカルクラスタ)
+  - [0. 必要なツール](#0-必要なツール)
+  - [1. 前提環境（クラスタ + Numaflow）](#1-前提環境クラスタ--numaflow)
+    - [1-1. k3d クラスタの作成](#1-1-k3d-クラスタの作成)
+    - [1-2. Numaflow のインストール](#1-2-numaflow-のインストール)
+    - [1-3. InterStepBufferService (ISBSvc) の作成](#1-3-interstepbufferservice-isbsvc-の作成)
+  - [2. gpu-direct-comm 固有のセットアップ](#2-gpu-direct-comm-固有のセットアップ)
+    - [2-1. dummy インターフェースの作成](#2-1-dummy-インターフェースの作成)
+    - [2-2. DRANET のインストール](#2-2-dranet-のインストール)
+    - [2-3. DeviceClass の作成](#2-3-deviceclass-の作成)
+    - [2-4. whereabouts のインストール](#2-4-whereabouts-のインストール)
+    - [2-5. cert-manager のインストール](#2-5-cert-manager-のインストール)
+    - [2-6. gpu-direct-comm のインストール](#2-6-gpu-direct-comm-のインストール)
+      - [2-6-1. gpu-direct-comm CRD のインストール](#2-6-1-gpu-direct-comm-crd-のインストール)
+      - [2-6-2. gpu-direct-comm controller manager のデプロイ](#2-6-2-gpu-direct-comm-controller-manager-のデプロイ)
+      - [2-6-3. webhook-whereabouts-numanetwork のビルドとデプロイ](#2-6-3-webhook-whereabouts-numanetwork-のビルドとデプロイ)
+      - [2-6-4. DRANET の BYODP webhook 連携設定](#2-6-4-dranet-の-byodp-webhook-連携設定)
+      - [2-6-5. CoreDNS etcd バックエンドのセットアップ](#2-6-5-coredns-etcd-バックエンドのセットアップ)
+  - [3. 確認](#3-確認)
+- [ベアメタルクラスタ](#ベアメタルクラスタ)
+  - [0. 前提条件](#0-前提条件)
+    - [0-1. ハードウェア前提条件](#0-1-ハードウェア前提条件)
+      - [0-1-1. GPU](#0-1-1-gpu)
+      - [0-1-2. d-plane NIC](#0-1-2-d-plane-nic)
+    - [0-2. 必要なツール](#0-2-必要なツール)
+  - [1. 前提環境（クラスタ・GPU・DRA・Numaflow）](#1-前提環境クラスタgpudranumaflow)
+  - [2. gpu-direct-comm 固有のセットアップ](#2-gpu-direct-comm-固有のセットアップ-1)
+    - [2-1. SR-IOV VF の準備](#2-1-sr-iov-vf-の準備)
+      - [2-1-1. RDMA 対応 NIC が認識されていることを確認する](#2-1-1-rdma-対応-nic-が認識されていることを確認する)
+      - [2-1-2. ポートモードの確認](#2-1-2-ポートモードの確認)
+      - [2-1-3. リンク状態の確認](#2-1-3-リンク状態の確認)
+      - [2-1-4. VF の作成状況の確認](#2-1-4-vf-の作成状況の確認)
+      - [2-1-5. ポートモードの変更 と VFの有効化](#2-1-5-ポートモードの変更-と-vfの有効化)
+      - [2-1-6. VFの作成](#2-1-6-vfの作成)
+      - [2-1-7. VF 作成の再起動後の永続化](#2-1-7-vf-作成の再起動後の永続化)
+    - [2-2. DRANET のインストール](#2-2-dranet-のインストール-1)
+    - [2-3. DeviceClass の作成](#2-3-deviceclass-の作成-1)
+    - [2-4. whereabouts のインストール](#2-4-whereabouts-のインストール-1)
+    - [2-5. cert-manager のインストール](#2-5-cert-manager-のインストール-1)
+    - [2-6. gpu-direct-comm のインストール](#2-6-gpu-direct-comm-のインストール-1)
+      - [2-6-1. gpu-direct-comm CRD のインストール](#2-6-1-gpu-direct-comm-crd-のインストール-1)
+      - [2-6-2. イメージ用レジストリの準備](#2-6-2-イメージ用レジストリの準備)
+      - [2-6-3. gpu-direct-comm controller manager のデプロイ](#2-6-3-gpu-direct-comm-controller-manager-のデプロイ)
+      - [2-6-4. webhook-whereabouts-numanetwork のビルドとデプロイ](#2-6-4-webhook-whereabouts-numanetwork-のビルドとデプロイ)
+      - [2-6-5. DRANET の BYODP webhook 連携設定](#2-6-5-dranet-の-byodp-webhook-連携設定)
+      - [2-6-6. CoreDNS etcd バックエンドのセットアップ](#2-6-6-coredns-etcd-バックエンドのセットアップ)
+  - [確認](#確認)
+- [補足](#補足)
+
 ## ローカルクラスタ
 
 controller とその依存関係を k3d クラスタ上で動かす場合。これが標準的な開発ワークフローです。
@@ -648,21 +699,38 @@ sudo reboot
 
 ##### 2-1-6. VFの作成
 
+各ワーカーノードで行う。手順 1・3・4 は、その場で実行するコマンド。手順 2 はスクリプトのファイルを書き込むだけで、中身は手順 3 で初めて動く。
+
+**手順 1. PF を特定し、作れる VF の数を確かめる**
+
 ```bash
-# Ethernetの場合
-## head -1 or -2
+# Ethernetの場合（head -1 or -2 でポートを選択）
+# VF があると、VF も PF と同じ PCI アドレスでマッチするため、vN の名前を除く
 PCI_ADDR=$(lspci | grep -i mellanox | head -1 | awk '{print $1}')
-IFACE=$(ls -l /sys/class/net/ | grep "$PCI_ADDR" | awk '{print $9}')
+IFACE=$(ls -l /sys/class/net/ | grep "$PCI_ADDR" | grep -v 'v[0-9]' | awk '{print $9}')
 
 # InfiniBandの場合（head -1 or -2 でACTIVEなデバイスを選択）
 RDMA_DEV=$(ls /sys/class/infiniband/ | head -1)
 IFACE=$(ls /sys/class/infiniband/${RDMA_DEV}/device/net/ | head -1)
 
-# 作成可能なVFの数を確認する
+echo ${IFACE}
+# 期待値: PF のインタフェース名が 1 つ（例: enp106s0f0np0）
 cat /sys/class/net/${IFACE}/device/sriov_totalvfs
+# 期待値: 作成可能な VF の数
+```
 
-# VF を作成するスクリプトを置く（2-1-7 の systemd サービスからも同じものを呼ぶ）
-# VF ごとに MAC を設定してから、VF をドライバに結びつける（理由は下の注）
+**手順 2. VF を作成するスクリプトを置く**
+
+下のスクリプトを `/usr/local/sbin/sriov-vf-create.sh` に書き込む。PF と VF の数を渡すと、次を行う。
+
+1. 既存の VF を消す（作り直すときのため）
+2. ドライバへの自動の結びつけを止めて、VF を作る
+3. VF ごとに一意の MAC を設定する（`02:<PF の MAC の下位 3 バイト>:00:<VF 番号>`）
+4. 自動の結びつけを戻し、各 VF を `mlx5_core` に結びつける
+
+MAC は、VF をドライバに結びつける前に設定する必要がある（下の注）。2-1-7 の systemd サービスも、同じスクリプトを呼ぶ。
+
+```bash
 cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
 #!/bin/bash
 # 使い方: sriov-vf-create.sh <PF のインタフェース名> <VF の数>
@@ -689,14 +757,22 @@ for ((n = 0; n < NUMVFS; n++)); do
   basename $(readlink ${D}/virtfn${n}) > /sys/bus/pci/drivers/mlx5_core/bind
 done
 EOF
+```
+```
 sudo chmod +x /usr/local/sbin/sriov-vf-create.sh
+```
 
-# VF を作成（2 つあれば E2E テストに十分 — vertex Pod ごとに 1 つ）
-# 既存の VF は消して作り直すので、VF を使っている Pod があれば先に消しておく
+**手順 3. スクリプトで VF を作る**
+
+既存の VF は消して作り直すので、VF を使っている Pod があれば先に消しておく。VF は 2 つあれば E2E テストに十分（vertex Pod ごとに 1 つ）。
+
+```bash
 sudo /usr/local/sbin/sriov-vf-create.sh ${IFACE} 2
+```
 
+**手順 4. VF を確かめる**
 
-# VF が作成されたことを確認
+```bash
 # VF のネットワークインターフェースが存在することを確認
 ip link show | grep -E 'vf '
 
@@ -717,12 +793,23 @@ cat /sys/class/net/${IFACE}/device/virtfn*/infiniband/*/node_guid
 > - `sriov_drivers_autoprobe` を 0 にすると、自動の結びつけだけでなく、**手での bind も `No such device` で断られます**。そのため、スクリプトでは bind の前に 1 に戻しています。1 に戻しても、すでにある VF が勝手に結びつくことはありません。
 > - InfiniBand モードの VF では、MAC から GUID は作られません（`ip link set <PF> vf <N> node_guid ...` で設定します）。この手順で確認したのは Ethernet（RoCE）モードだけです。
 
+> **注：VF のリンクは上げなくてよい**
+> - 作ったばかりの VF は、ホストでは `DOWN` のままです。上げなくても、DRANET は VF を ResourceSlice に載せ、Pod に渡すときに Pod の中でリンクを上げます（DRANET `v1.3.0-29-g1b7c7e5` の `pkg/driver/hostdevice.go` の `nsAttachNetdev`）。Pod が消えて VF がホストに戻るときも、DRANET がホストでリンクを上げます。
+> - そのため、ホストで VF が `DOWN` でも、`UP` でも、どちらも正常です。2026-11-29 に、両ノードの VF を `DOWN` にした状態から、2 つの Pod の間で RDMA CM の接続が通ることを確かめました。
+
 gpu-direct ワークロードを実行するすべてのワーカーノードで同じ操作を繰り返してください。
 
 ##### 2-1-7. VF 作成の再起動後の永続化
 
-永続化しないと、再起動時に VF は消えます。各ワーカーノードで systemd の oneshot サービスを作成してください。
-VF は 2-1-6 のスクリプト（`/usr/local/sbin/sriov-vf-create.sh`）で作ります。`sriov_numvfs` に直接書くと、node GUID が `0` の VF ができます（2-1-6 の注）：
+ 2-1-6 で行った VF の作成（`sriov_numvfs` への書き込み）と MAC の設定（`ip link set <PF> vf <N> mac ...`）は、動いているカーネルの状態（sysfs）を変えるだけで、どこにも保存されない。再起動すると、NIC のドライバは VF が 0個の状態から始まる。
+
+そこで、systemd のサービスで、起動のたびに 2-1-6 のスクリプトを動かす。サービスから `sriov_numvfs` に直接書くのではなく、スクリプトを呼ぶのは、node GUID を `0` にしないためである。`sriov_numvfs` に書くだけだと、VF は MAC がないまま作られた直後にドライバに結びつき、GUID は `0` のまま固まる（2-1-6 の注）。
+
+**oneshot サービスとは**：`Type=oneshot` の systemd サービスは、コマンドを 1 回動かし、コマンドが終わったら完了とする。デーモン（sshd、kubelet など）のようにプロセスが動き続けることはない。VF の作成は起動のたびに 1 回行えば済む作業なので、oneshot にする。
+
+各ワーカーノードで行う。手順 1 はファイルを書き込むだけで、手順 2〜4 はその場で実行するコマンド。
+
+**手順 1. ユニットのファイルを書く**
 
 ```bash
 cat <<EOF | sudo tee /etc/systemd/system/sriov-vf@.service
@@ -739,23 +826,47 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+```
 
-# PF 名を特定する（VF 作成後は VF も同じ PCI アドレスでマッチするため、vN サフィックスを除外する）
+| 行 | 意味 |
+|---|---|
+| `sriov-vf@.service`（ファイル名） | `@` はテンプレートの印。`sriov-vf@<PF>.service` として有効にすると、`<PF>` が `%i` に入る |
+| `After=` / `Wants=network-online.target` | ネットワークの準備ができた後に動かす |
+| `Type=oneshot` | コマンドを 1 回動かし、終わったら完了とする |
+| `ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2` | 動かすコマンド。2-1-6 のスクリプトに、PF（`%i`）と VF の数（2）を渡す |
+| `RemainAfterExit=yes` | コマンドが終わった後も、サービスを `active (exited)` として残す。同じ起動の中で 2 回動かず、結果を `systemctl status` で見られる |
+| `WantedBy=multi-user.target` | `enable` すると、起動のたびに動く |
+
+**手順 2. PF 名を特定する**
+
+```bash
+# VF 作成後は VF も同じ PCI アドレスでマッチするため、vN サフィックスを除外する
 # head -1 or -2
 PCI_ADDR=$(lspci | grep -i mellanox | head -1 | awk '{print $1}')
 PF_NAME=$(ls -l /sys/class/net/ | grep "$PCI_ADDR" | grep -v 'v[0-9]' | awk '{print $9}')
+```
 
+**手順 3. サービスを読み込み、有効にする**
+
+```bash
+sudo systemctl daemon-reload
 sudo systemctl enable --now sriov-vf@${PF_NAME}.service
 ```
 
-##### 2-1-8. VF ポートの有効化
+- `daemon-reload` は、systemd にユニットのファイルを読み直させる。systemd は読み込んだユニットを覚えているので、これをしないと、書き直したファイル（`sriov_numvfs` に直接書く古い版を差し替えた場合など）が効かない。
+- `enable` は起動のたびに動くように登録し、`--now` は今すぐにも動かす。初めて入れるときはスクリプトが動き、VF を消して作り直すので、VF を使っている Pod があれば先に消しておく。サービスがすでに `active (exited)` なら、`--now` は動かし直さない。2-1-6 で作った VF はそのまま残り、新しい `ExecStart` は次の起動から効く。
 
-以下のコマンドでVFのポートをリンクアップする
+**手順 4. サービスを確かめる**
 
+```bash
+systemctl cat sriov-vf@${PF_NAME}.service | grep ExecStart
+# 期待値: ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2
+#   （"echo 2 > .../sriov_numvfs" なら古い版。次の起動で node GUID が 0 に戻る）
+systemctl is-enabled sriov-vf@${PF_NAME}.service
+# 期待値: enabled
+systemctl status sriov-vf@${PF_NAME}.service --no-pager | grep Active
+# 期待値: active (exited)
 ```
-sudo ip link set <VFのインタフェース名> up
-```
-
 
 #### 2-2. DRANET のインストール
 
