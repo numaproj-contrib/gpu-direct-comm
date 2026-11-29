@@ -57,9 +57,12 @@ fi
 
 PASS_COUNT=0
 FAIL_COUNT=0
+WARN_COUNT=0
 
 pass() { echo "  ✅ $1"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo "  ❌ $1"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+# A check that could not be run (e.g. no ssh to a node). Not a failure.
+warn() { echo "  ⚠️  $1"; WARN_COUNT=$((WARN_COUNT + 1)); }
 
 check() {
   local description="$1"
@@ -150,6 +153,48 @@ if [[ "${ENV}" == "baremetal" ]]; then
 fi
 
 echo ""
+
+# SR-IOV VFs on the worker nodes (baremetal only; setup-guide 2-1-6, 2-1-7).
+# RDMA CM in a Pod needs each VF's node GUID derived from its MAC, and only
+# the node itself can show it: the ResourceSlice publishes the MAC, not the
+# GUID. So hack/verify-node-vf.sh is streamed over ssh to every node that
+# publishes a GPU (where gpu-direct Pods run), and the GUIDs it reports are
+# compared across nodes. A node that cannot be reached over ssh is a warning.
+if [[ "${ENV}" == "baremetal" ]]; then
+  echo "[SR-IOV VF]"
+  NODE_VF_SCRIPT="$(dirname "$0")/verify-node-vf.sh"
+  GPU_NODES=$(kubectl get resourceslice -o jsonpath='{range .items[?(@.spec.driver=="gpu.nvidia.com")]}{.spec.nodeName}{"\n"}{end}' 2>/dev/null | grep -v '^$' | sort -u || true)
+  ALL_GUIDS=""
+  CHECKED_NODES=0
+  if [[ -z "${GPU_NODES}" ]]; then
+    fail "[2-1-6] no node publishes gpu.nvidia.com devices; cannot pick the worker nodes"
+  fi
+  for node in ${GPU_NODES}; do
+    out=$(timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "${node}" 'bash -s' < "${NODE_VF_SCRIPT}" 2>/dev/null) && rc=0 || rc=$?
+    if [[ "${rc}" -eq 255 || "${rc}" -eq 124 || -z "${out}" ]]; then
+      warn "[2-1-6] ${node}: cannot ssh; run hack/verify-node-vf.sh on the node"
+      continue
+    fi
+    CHECKED_NODES=$((CHECKED_NODES + 1))
+    while IFS=$'\t' read -r result section message; do
+      case "${result}" in
+        PASS) pass "[${section}] ${node}: ${message}" ;;
+        FAIL) fail "[${section}] ${node}: ${message}" ;;
+        GUID) ALL_GUIDS+="${message}"$'\n' ;;
+      esac
+    done <<< "${out}"
+  done
+  if [[ "${CHECKED_NODES}" -ge 2 ]]; then
+    DUP_GUIDS=$(printf '%s' "${ALL_GUIDS}" | sort | uniq -d | tr '\n' ' ')
+    if [[ -n "${DUP_GUIDS}" ]]; then
+      fail "[2-1-6] node_guid shared between nodes: ${DUP_GUIDS% }"
+    else
+      pass "[2-1-6] node_guid unique across ${CHECKED_NODES} nodes"
+    fi
+  fi
+  echo ""
+fi
+
 # 3. DRA device supply (NIC driver, DeviceClass, published devices)
 echo "[DRA]"
 # DRANET is the NIC-side DRA driver, installed in setup-guide 2-2.
@@ -277,6 +322,9 @@ echo ""
 
 TOTAL=$((PASS_COUNT + FAIL_COUNT))
 echo "=== Summary: ${PASS_COUNT}/${TOTAL} passed ==="
+if [[ "${WARN_COUNT}" -gt 0 ]]; then
+  echo "(${WARN_COUNT} check(s) could not be run; see the ⚠️  lines)"
+fi
 if [[ "${FAIL_COUNT}" -gt 0 ]]; then
   echo ""
   echo "Some checks failed. See docs/setup-guide.ja.md for setup instructions."

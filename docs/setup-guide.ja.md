@@ -786,6 +786,8 @@ cat /sys/class/net/${IFACE}/device/virtfn*/infiniband/*/node_guid
 #   （例: MAC 02:8a:04:e6:00:00 の VF なら 028a:04ff:fee6:0000）
 ```
 
+`make verify-setup`（[確認](#確認)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-1-6]` の行で判定する。各ノードで `hack/verify-node-vf.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
+
 > **注：MAC を設定してから VF をドライバに結びつける理由**
 > - VF の node GUID（RDMA デバイスの識別子）は、PF の側で VF の MAC を設定したときに、NIC が MAC から作ります（MAC の前半 3 バイトと後半 3 バイトの間に `ff:fe` が入る）。MAC を一度も設定していない VF の GUID は `0` です。
 > - VF の RDMA デバイスは、VF がドライバ（mlx5_core）に結びついたときに GUID を 1 回だけ読み、その後は読み直しません。
@@ -867,6 +869,8 @@ systemctl is-enabled sriov-vf@${PF_NAME}.service
 systemctl status sriov-vf@${PF_NAME}.service --no-pager | grep Active
 # 期待値: active (exited)
 ```
+
+`make verify-setup` は、`ExecStart` と `is-enabled` を全ワーカーノードで確かめ、`[2-1-7]` の行で判定する。
 
 #### 2-2. DRANET のインストール
 
@@ -1072,7 +1076,7 @@ make verify-setup
 # または: ./hack/verify-setup.sh
 ```
 
-ベアメタルでは `kubectl config current-context` のチェックが自動的にスキップされます。
+ベアメタルでは `kubectl config current-context` のチェックが自動的にスキップされ、`[SR-IOV VF]` のチェック（[2-1-6](#2-1-6-vfの作成)・[2-1-7](#2-1-7-vf-作成の再起動後の永続化)）が加わります。ResourceSlice に GPU を載せているノードごとに、`hack/verify-node-vf.sh` を ssh で流します。ssh できないノードは ⚠️ で示し、失敗にはしません。そのときは、そのノードで `ssh <ノード> 'bash -s' < hack/verify-node-vf.sh` を実行してください。
 
 すべてのチェックが通ったら、統合 E2E テストで vertexDomain の全フロー（M1〜M6）を検証できます:
 
