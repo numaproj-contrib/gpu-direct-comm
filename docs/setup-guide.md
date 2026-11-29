@@ -576,7 +576,7 @@ The install order reflects a dependency chain: each component relies on the one 
 
 SR-IOV Virtual Functions (VFs) must exist on each worker node's RDMA-capable NIC **before** DRANET is installed. DRANET's DaemonSet scans node interfaces on startup — if VFs do not exist yet, they will not appear as `ResourceSlice` entries.
 
-> VF creation only needs to be done once per node (it persists across reboots if made persistent via systemd — see below). If your environment already has VFs from a previous setup, skip to [Verify VFs are visible](#verify-vfs-are-visible).
+> VF creation only needs to be done once per node (it persists across reboots if made persistent via systemd — see [2-1-7](#2-1-7-make-vf-creation-persistent-across-reboots)). If your environment already has VFs from a previous setup, check them with Step 4 of [2-1-6](#2-1-6-create-vfs) instead of creating them again. If a check fails, recreate them with Steps 2 and 3: VFs that were bound to the driver before their MAC was set have a node GUID that RDMA CM cannot use, even though they are visible.
 
 ##### 2-1-1. Verify the RDMA-capable NIC is recognized
 
