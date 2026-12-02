@@ -174,6 +174,19 @@ ensure-manager-kustomization:
 		'resources:' \
 		'- manager.yaml' > $(MANAGER_KUSTOMIZATION)
 
+# Not in git: `kustomize edit set image` writes the registry of the image into it.
+WEBHOOK_NN_KUSTOMIZATION := config/webhook-whereabouts-numanetwork/kustomization.yaml
+.PHONY: ensure-webhook-nn-kustomization
+ensure-webhook-nn-kustomization: ## Create config/webhook-whereabouts-numanetwork/kustomization.yaml if it is missing.
+	@test -f $(WEBHOOK_NN_KUSTOMIZATION) || printf '%s\n' \
+		'apiVersion: kustomize.config.k8s.io/v1beta1' \
+		'kind: Kustomization' \
+		'namespace: kube-system' \
+		'resources:' \
+		'- rbac.yaml' \
+		'- daemonset.yaml' \
+		'- service.yaml' > $(WEBHOOK_NN_KUSTOMIZATION)
+
 .PHONY: build-installer
 build-installer: manifests generate kustomize ensure-manager-kustomization ## Generate a consolidated YAML with CRDs and deployment.
 	mkdir -p dist

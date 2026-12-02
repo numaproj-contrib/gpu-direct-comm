@@ -299,6 +299,7 @@ kubectl get pods -n gpu-direct-comm-system
 ```bash
 make docker-build-webhook-nn WEBHOOK_NN_IMG=webhook-whereabouts-numanetwork:latest
 k3d image import webhook-whereabouts-numanetwork:latest -c numaflow-cluster
+make ensure-webhook-nn-kustomization  # config/webhook-whereabouts-numanetwork/kustomization.yaml を作る（git には入っていない）
 kubectl apply -k config/webhook-whereabouts-numanetwork/
 kubectl -n kube-system rollout status ds/webhook-whereabouts-numanetwork --timeout=60s
 ```
@@ -1002,18 +1003,18 @@ kubectl get pods -n gpu-direct-comm-system
 
 ##### 2-6-4. webhook-whereabouts-numanetwork のビルドとデプロイ
 
-controller manager と異なり、このイメージには `docker-push`/`deploy` に相当する Make ターゲットがなく、また `config/webhook-whereabouts-numanetwork/kustomization.yaml` にはまだ `images:` トランスフォーマーが設定されていません — `kustomize edit set image` を初めて実行した際にこれが追加されます。
+controller manager と異なり，このイメージには `docker-push`/`deploy` に相当する Make ターゲットがありません．`config/webhook-whereabouts-numanetwork/kustomization.yaml` は git に入っていません．`make ensure-webhook-nn-kustomization` で作り，`kustomize edit set image` でこれに `images:` トランスフォーマーを足します．
 
 ```bash
 make docker-build-webhook-nn WEBHOOK_NN_IMG=<registry>/<project>/webhook-whereabouts-numanetwork:<tag>
 docker push <registry>/<project>/webhook-whereabouts-numanetwork:<tag>
-make kustomize
+make kustomize ensure-webhook-nn-kustomization
 (cd config/webhook-whereabouts-numanetwork && ../../bin/kustomize edit set image webhook-whereabouts-numanetwork=<registry>/<project>/webhook-whereabouts-numanetwork:<tag>)
 kubectl apply -k config/webhook-whereabouts-numanetwork/
 kubectl -n kube-system rollout status ds/webhook-whereabouts-numanetwork --timeout=60s
 ```
 
-`config/manager/kustomization.yaml` の場合と同様、これは `config/webhook-whereabouts-numanetwork/kustomization.yaml` をその場で書き換えます。想定通りの動作で、コミット不要です。
+`config/manager/kustomization.yaml` の場合と同様，これは `config/webhook-whereabouts-numanetwork/kustomization.yaml` をその場で書き換えます．書き換えたファイルにはレジストリのアドレスが入るので，2 つのファイルは `.gitignore` に入れてあります．`git add -f` で git に入れないでください．
 
 確認:
 

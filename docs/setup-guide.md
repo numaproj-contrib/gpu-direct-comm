@@ -293,6 +293,7 @@ kubectl get pods -n gpu-direct-comm-system
 ```bash
 make docker-build-webhook-nn WEBHOOK_NN_IMG=webhook-whereabouts-numanetwork:latest
 k3d image import webhook-whereabouts-numanetwork:latest -c numaflow-cluster
+make ensure-webhook-nn-kustomization  # creates config/webhook-whereabouts-numanetwork/kustomization.yaml (not in git)
 kubectl apply -k config/webhook-whereabouts-numanetwork/
 kubectl -n kube-system rollout status ds/webhook-whereabouts-numanetwork --timeout=60s
 ```
@@ -980,18 +981,18 @@ kubectl get pods -n gpu-direct-comm-system
 
 ##### 2-6-4. webhook-whereabouts-numanetwork build and deployment
 
-Unlike the controller manager, there is no `docker-push`/`deploy` Make target for this image, and `config/webhook-whereabouts-numanetwork/kustomization.yaml` does not yet have an `images:` transformer — `kustomize edit set image` adds one the first time you run it:
+Unlike the controller manager, there is no `docker-push`/`deploy` Make target for this image. `config/webhook-whereabouts-numanetwork/kustomization.yaml` is not in git: `make ensure-webhook-nn-kustomization` creates it, and `kustomize edit set image` adds an `images:` transformer to it:
 
 ```bash
 make docker-build-webhook-nn WEBHOOK_NN_IMG=<registry>/<project>/webhook-whereabouts-numanetwork:<tag>
 docker push <registry>/<project>/webhook-whereabouts-numanetwork:<tag>
-make kustomize
+make kustomize ensure-webhook-nn-kustomization
 (cd config/webhook-whereabouts-numanetwork && ../../bin/kustomize edit set image webhook-whereabouts-numanetwork=<registry>/<project>/webhook-whereabouts-numanetwork:<tag>)
 kubectl apply -k config/webhook-whereabouts-numanetwork/
 kubectl -n kube-system rollout status ds/webhook-whereabouts-numanetwork --timeout=60s
 ```
 
-As with `config/manager/kustomization.yaml`, this rewrites `config/webhook-whereabouts-numanetwork/kustomization.yaml` in place — expected, no need to commit.
+As with `config/manager/kustomization.yaml`, this rewrites `config/webhook-whereabouts-numanetwork/kustomization.yaml` in place. The rewritten file contains your registry address, so both files are in `.gitignore`; do not add them to git with `git add -f`.
 
 Verify:
 

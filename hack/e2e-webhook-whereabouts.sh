@@ -33,6 +33,7 @@ docker build -f Dockerfile.webhook-whereabouts-numanetwork -t "${WEBHOOK_IMG}" .
 k3d image import "${WEBHOOK_IMG}" -c "${CLUSTER_NAME}"
 
 echo "=== Step 3: Deploy webhook-whereabouts-numanetwork ==="
+make -s ensure-webhook-nn-kustomization  # not in git; created here
 kubectl apply -k config/webhook-whereabouts-numanetwork/
 kubectl -n kube-system rollout status ds/webhook-whereabouts-numanetwork --timeout=60s
 
