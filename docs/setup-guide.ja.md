@@ -723,12 +723,14 @@ cat /sys/class/net/${IFACE}/device/sriov_totalvfs
 
 下のスクリプトを `/usr/local/sbin/sriov-vf-create.sh` に書き込む。PF と VF の数を渡すと、次を行う。
 
-1. 既存の VF を消す（作り直すときのため）
-2. ドライバへの自動の結びつけを止めて、VF を作る
-3. VF ごとに一意の MAC を設定する（`02:<PF の MAC の下位 3 バイト>:00:<VF 番号>`）
-4. 自動の結びつけを戻し、各 VF を `mlx5_core` に結びつける
+1. PF の MTU を 9000 にする（RDMA が、パケットの最大の大きさである 4096 バイトを使えるようにするため）
+2. 既存の VF を消す（作り直すときのため）
+3. ドライバへの自動の結びつけを止めて、VF を作る
+4. VF ごとに一意の MAC を設定する（`02:<PF の MAC の下位 3 バイト>:00:<VF 番号>`）
+5. 自動の結びつけを戻し、各 VF を `mlx5_core` に結びつける
+6. 各 VF の MTU を 9000 にする（VF は PF の MTU を引き継がず、1500 で作られる）
 
-MAC は、VF をドライバに結びつける前に設定する必要がある（下の注）。2-1-7 の systemd サービスも、同じスクリプトを呼ぶ。
+MAC は、VF をドライバに結びつける前に設定する必要がある。MTU は、9000 バイトのフレームを通すスイッチが要る（下の注）。2-1-7 の systemd サービスも、同じスクリプトを呼ぶので、MTU も起動のたびに設定し直される。
 
 ```bash
 cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
@@ -737,7 +739,11 @@ cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
 set -euo pipefail
 PF=$1
 NUMVFS=$2
+MTU=9000
 D=/sys/class/net/${PF}/device
+
+# PF の MTU: RoCE のヘッダの分の余裕を残し、active_mtu を 4096 にする
+ip link set ${PF} mtu ${MTU}
 
 # 既存の VF を消す（作り直すときのため）
 echo 0 > ${D}/sriov_numvfs
@@ -755,6 +761,12 @@ done
 echo 1 > ${D}/sriov_drivers_autoprobe
 for ((n = 0; n < NUMVFS; n++)); do
   basename $(readlink ${D}/virtfn${n}) > /sys/bus/pci/drivers/mlx5_core/bind
+done
+
+# VF の MTU: VF のインタフェースは bind の後にできる。udev が名前を付け終えるのを待ってから設定する
+udevadm settle
+for ((n = 0; n < NUMVFS; n++)); do
+  ip link set $(ls ${D}/virtfn${n}/net/) mtu ${MTU}
 done
 EOF
 ```
@@ -784,6 +796,18 @@ lspci | grep -i 'virtual function'
 cat /sys/class/net/${IFACE}/device/virtfn*/infiniband/*/node_guid
 # 期待値: VF ごとに 1 行。0000:0000:0000:0000 ではなく、VF ごとに違う値
 #   （例: MAC 02:8a:04:e6:00:00 の VF なら 028a:04ff:fee6:0000）
+
+# PF の MTU と、PF の RDMA デバイスの RDMA のパケットの大きさ（active_mtu）を確認
+cat /sys/class/net/${IFACE}/mtu
+# 期待値: 9000
+ibv_devinfo -d $(ls /sys/class/net/${IFACE}/device/infiniband/) | grep active_mtu
+# 期待値: active_mtu: 4096 (5)
+
+# 各 VF の MTU と、各 VF の RDMA デバイスの active_mtu を確認
+cat /sys/class/net/${IFACE}/device/virtfn*/net/*/mtu
+# 期待値: VF ごとに 1 行、9000
+for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d $(basename $d) | grep active_mtu; done
+# 期待値: VF ごとに 1 行、active_mtu: 4096 (5)
 ```
 
 `make verify-setup`（[確認](#確認)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-1-6]` の行で判定する。各ノードで `hack/verify-node-vf.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
@@ -794,6 +818,13 @@ cat /sys/class/net/${IFACE}/device/virtfn*/infiniband/*/node_guid
 > - `sriov_numvfs` に書くだけだと、VF は作った直後にドライバに結びつきます。そのため GUID は `0` のままになり、Pod の中の RDMA CM（librdmacm）が VF を「デバイスなし」と扱って、CM モードの接続が失敗します。
 > - `sriov_drivers_autoprobe` を 0 にすると、自動の結びつけだけでなく、**手での bind も `No such device` で断られます**。そのため、スクリプトでは bind の前に 1 に戻しています。1 に戻しても、すでにある VF が勝手に結びつくことはありません。
 > - InfiniBand モードの VF では、MAC から GUID は作られません（`ip link set <PF> vf <N> node_guid ...` で設定します）。この手順で確認したのは Ethernet（RoCE）モードだけです。
+
+> **注: PF の MTU を 9000 にする理由**
+> - 通信の速度を高めるため，ジャンボフレームでよく使う 9000 にしています。
+> - ノードの間のスイッチのポートは、すべて 9000 バイトのフレームを通す必要があります。通さないと、大きいパケットが落ちます。
+> - VF は PF の MTU を引き継ぎません。PF が 9000 でも、VF は 1500 で作られます。そのため、スクリプトは各 VF の MTU も設定します。VF のインタフェースはドライバに結びつけるまでできないので、結びつけた後に設定します。
+> - MAC と同じく、`ip link set` で設定した MTU も、どこにも保存されないため，2-1-7 のサービスによって永続化します．
+> - MTUの値はpodの内部にも引き継がれます．
 
 > **注：VF のリンクは上げなくてよい**
 > - 作ったばかりの VF は、ホストでは `DOWN` のままです。上げなくても、DRANET は VF を ResourceSlice に載せ、Pod に渡すときに Pod の中でリンクを上げます（DRANET `v1.3.0-29-g1b7c7e5` の `pkg/driver/hostdevice.go` の `nsAttachNetdev`）。Pod が消えて VF がホストに戻るときも、DRANET がホストでリンクを上げます。

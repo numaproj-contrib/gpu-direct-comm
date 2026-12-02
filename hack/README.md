@@ -12,7 +12,7 @@ All scripts require a running cluster with the prerequisites listed in
 | Script | Purpose | Milestones |
 |--------|---------|------------|
 | `verify-setup.sh` | Pre-flight check: verify all components (Numaflow, DRANET, whereabouts, cert-manager, gpu-direct-comm, CoreDNS etcd) are deployed and operational. Auto-detects local/baremetal from kubectl context. On baremetal it also runs `verify-node-vf.sh` on each GPU node over ssh | — |
-| `verify-node-vf.sh` | Node-side, read-only check of the SR-IOV VFs from setup-guide 2-1-6/2-1-7 (VF count, driver, node GUID derived from the MAC, systemd unit). Called by `verify-setup.sh`; run it on a worker node with `ssh <node> 'bash -s' < hack/verify-node-vf.sh` | — |
+| `verify-node-vf.sh` | Node-side, read-only check of the SR-IOV VFs from setup-guide 2-1-6/2-1-7 (VF count, driver, node GUID derived from the MAC, PF and VF MTU 9000 and active_mtu 4096, systemd unit; a VF in a Pod is a warning for its MTU). Called by `verify-setup.sh`; run it on a worker node with `ssh <node> 'bash -s' < hack/verify-node-vf.sh` | — |
 | `e2e-coredns-etcd.sh` | Verify CoreDNS etcd plugin: register a test DNS record via etcdctl, resolve it from a test Pod, delete and verify NXDOMAIN | G2-M2 |
 | `e2e-webhook-whereabouts.sh` | Verify webhook-whereabouts-numanetwork: deploy a Pipeline with a gpu-direct edge, verify IP assignment on secondary NIC, verify IP release on deletion | G1 |
 | `e2e-full-flow.sh` | Integrated M1–M6 verification: vertexDomain annotation injection, DNS record CRUD, name resolution, round-robin DNS, cleanup on deletion. Use `--env local\|baremetal` to select environment | G2-M7 |

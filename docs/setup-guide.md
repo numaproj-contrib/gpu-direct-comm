@@ -716,12 +716,14 @@ cat /sys/class/net/${IFACE}/device/sriov_totalvfs
 
 The script below is written to `/usr/local/sbin/sriov-vf-create.sh`. Given a PF and a number of VFs, it:
 
-1. removes the existing VFs (for re-creation)
-2. turns off automatic driver binding and creates the VFs
-3. sets a unique MAC on each VF (`02:<lower 3 bytes of the PF MAC>:00:<VF index>`)
-4. turns automatic binding back on and binds each VF to `mlx5_core`
+1. sets the PF MTU to 9000, so that RDMA uses its largest packet size of 4096 bytes
+2. removes the existing VFs (for re-creation)
+3. turns off automatic driver binding and creates the VFs
+4. sets a unique MAC on each VF (`02:<lower 3 bytes of the PF MAC>:00:<VF index>`)
+5. turns automatic binding back on and binds each VF to `mlx5_core`
+6. sets the MTU of each VF to 9000 (a VF does not take the PF MTU; it starts at 1500)
 
-The MAC must be set before the VF is bound to the driver (see the note below). The systemd service in 2-1-7 calls the same script.
+The MAC must be set before the VF is bound to the driver, and the MTU needs a switch that passes 9000-byte frames (see the notes below). The systemd service in 2-1-7 calls the same script, so the MTUs are also set again at every boot.
 
 ```bash
 cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
@@ -730,7 +732,11 @@ cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
 set -euo pipefail
 PF=$1
 NUMVFS=$2
+MTU=9000
 D=/sys/class/net/${PF}/device
+
+# PF MTU: leaves room for RoCE headers, so that active_mtu becomes 4096
+ip link set ${PF} mtu ${MTU}
 
 # Remove existing VFs (for re-creation)
 echo 0 > ${D}/sriov_numvfs
@@ -748,6 +754,12 @@ done
 echo 1 > ${D}/sriov_drivers_autoprobe
 for ((n = 0; n < NUMVFS; n++)); do
   basename $(readlink ${D}/virtfn${n}) > /sys/bus/pci/drivers/mlx5_core/bind
+done
+
+# VF MTU: the VF interface exists only after the bind. Wait until udev has named it, then set it
+udevadm settle
+for ((n = 0; n < NUMVFS; n++)); do
+  ip link set $(ls ${D}/virtfn${n}/net/) mtu ${MTU}
 done
 EOF
 sudo chmod +x /usr/local/sbin/sriov-vf-create.sh
@@ -775,6 +787,18 @@ lspci | grep -i 'virtual function'
 cat /sys/class/net/${IFACE}/device/virtfn*/infiniband/*/node_guid
 # Expected: one line per VF, not 0000:0000:0000:0000, and different for each VF
 #   (e.g. 028a:04ff:fee6:0000 for the VF with MAC 02:8a:04:e6:00:00)
+
+# Confirm the PF MTU, and the RDMA packet size (active_mtu) of the PF's RDMA device
+cat /sys/class/net/${IFACE}/mtu
+# Expected: 9000
+ibv_devinfo -d $(ls /sys/class/net/${IFACE}/device/infiniband/) | grep active_mtu
+# Expected: active_mtu: 4096 (5)
+
+# Confirm the MTU of each VF, and the active_mtu of each VF's RDMA device
+cat /sys/class/net/${IFACE}/device/virtfn*/net/*/mtu
+# Expected: one line per VF, 9000
+for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d $(basename $d) | grep active_mtu; done
+# Expected: one line per VF, active_mtu: 4096 (5)
 ```
 
 `make verify-setup` (see [Verify](#verify)) checks the same on every worker node, plus that node GUIDs do not repeat across nodes, in its `[2-1-6]` lines. It runs `hack/verify-node-vf.sh` on each node over ssh, so it needs passwordless ssh from where you run it to the worker nodes.
@@ -785,6 +809,13 @@ cat /sys/class/net/${IFACE}/device/virtfn*/infiniband/*/node_guid
 > - If you only write to `sriov_numvfs`, each VF is bound to the driver right after it is created. Its GUID then stays `0`, so RDMA CM (librdmacm) inside the Pod treats the VF as "no device" and CM-mode connections fail.
 > - When `sriov_drivers_autoprobe` is 0, not only automatic binding but also **manual bind is rejected with `No such device`**. The script therefore sets it back to 1 before binding. Setting it back to 1 does not bind existing VFs by itself.
 > - For VFs in InfiniBand mode, the GUID is not generated from the MAC (set it with `ip link set <PF> vf <N> node_guid ...`). This procedure has been verified only in Ethernet (RoCE) mode.
+
+> **Note: why the PF MTU is set to 9000**
+> - The MTU is set to 9000, a common jumbo-frame size, to raise the transfer speed.
+> - Every switch port between the nodes must pass 9000-byte frames. Otherwise, large packets are dropped.
+> - A VF does not take the PF MTU: it is created with 1500 even when the PF has 9000. The script therefore sets the MTU of each VF as well. The VF interface does not exist until the VF is bound to the driver, so the MTU is set after the bind.
+> - Like the MAC, the MTU set with `ip link set` is not stored anywhere, so the 2-1-7 service makes it persistent.
+> - The MTU value is kept inside the Pod as well.
 
 > **Note: you do not need to bring the VF links up**
 > - A newly created VF stays `DOWN` on the host. DRANET still publishes it in the ResourceSlice, and brings the link up inside the Pod when it moves the VF there (`nsAttachNetdev` in `pkg/driver/hostdevice.go` of DRANET `v1.3.0-29-g1b7c7e5`). When the Pod is deleted and the VF returns to the host, DRANET brings the link up on the host as well.

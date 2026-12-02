@@ -7,11 +7,14 @@ set -u
 # VF as "no device" (ADDR_ERROR), and the GUID is read only once, when the VF
 # binds to mlx5_core. So the MAC must be set before binding (2-1-6), and the
 # systemd service must recreate the VFs the same way at boot (2-1-7).
+# 2-1-6 also sets the MTU of the PF and of each VF to 9000, so that the RDMA
+# packet size (active_mtu) is 4096; it checks both.
 #
-# Read-only: it reads sysfs and systemctl and needs no sudo.
+# Read-only: it reads sysfs, systemctl and ibv_devinfo and needs no sudo.
 #
 # Output: one tab-separated line per check, for hack/verify-setup.sh to report:
-#   PASS|FAIL <TAB> <setup-guide section> <TAB> <message>
+#   PASS|FAIL|WARN <TAB> <setup-guide section> <TAB> <message>
+#   (WARN: could not be checked here, e.g. the VF is in a Pod)
 #   GUID      <TAB> -                     <TAB> <node GUID of a VF>
 # Exit code: 0 if all checks pass, 1 if any check fails.
 #
@@ -19,6 +22,8 @@ set -u
 #   ssh <worker node> 'bash -s' < hack/verify-node-vf.sh
 
 EXPECTED_VFS=2                        # setup-guide 2-1-6 step 3
+EXPECTED_MTU=9000                     # setup-guide 2-1-6 step 2 (MTU= in the script)
+EXPECTED_ACTIVE_MTU=4096              # setup-guide 2-1-6 step 4 ("active_mtu: 4096 (5)")
 CREATE_SCRIPT=/usr/local/sbin/sriov-vf-create.sh
 ZERO_GUID="0000:0000:0000:0000"
 DEFAULT_GUID="0000:00ff:fe00:0000"    # GUID of a VF whose MAC was never set
@@ -26,6 +31,26 @@ DEFAULT_GUID="0000:00ff:fe00:0000"    # GUID of a VF whose MAC was never set
 FAILED=0
 pass() { printf 'PASS\t%s\t%s\n' "$1" "$2"; }
 fail() { printf 'FAIL\t%s\t%s\n' "$1" "$2"; FAILED=1; }
+warn() { printf 'WARN\t%s\t%s\n' "$1" "$2"; }
+
+# Checks the active_mtu of the RDMA device(s) under the PCI device $1 ($2 names it).
+check_active_mtu() {
+  local pcidev=$1 what=$2 ib dev am
+  if ! command -v ibv_devinfo >/dev/null; then
+    warn 2-1-6 "$what: ibv_devinfo not found (ibverbs-utils); active_mtu not checked"
+    return
+  fi
+  for ib in "$pcidev"/infiniband/*; do
+    [[ -e "$ib" ]] || { fail 2-1-6 "$what has no RDMA device; active_mtu not checked"; return; }
+    dev=$(basename "$ib")
+    am=$(ibv_devinfo -d "$dev" 2>/dev/null | awk '/active_mtu/ {print $2; exit}')
+    if [[ "$am" == "$EXPECTED_ACTIVE_MTU" ]]; then
+      pass 2-1-6 "$what $dev active_mtu=$am"
+    else
+      fail 2-1-6 "$what $dev active_mtu=${am:-unknown} (expected $EXPECTED_ACTIVE_MTU; set the MTU to $EXPECTED_MTU)"
+    fi
+  done
+}
 
 # PFs that have VFs.
 pfs=()
@@ -60,6 +85,15 @@ for pf in "${pfs[@]}"; do
     fail 2-1-6 "$pf sriov_drivers_autoprobe=$autoprobe (expected 1)"
   fi
 
+  # PF MTU: with the default 1500, active_mtu stops at 1024.
+  mtu=$(cat "/sys/class/net/$pf/mtu")
+  if [[ "$mtu" == "$EXPECTED_MTU" ]]; then
+    pass 2-1-6 "$pf mtu=$mtu"
+  else
+    fail 2-1-6 "$pf mtu=$mtu (expected $EXPECTED_MTU)"
+  fi
+  check_active_mtu "$dev" "$pf"
+
   for vf in "$dev"/virtfn*; do
     [[ -e "$vf" ]] || continue
     bdf=$(basename "$(readlink -f "$vf")")
@@ -84,6 +118,21 @@ for pf in "${pfs[@]}"; do
       guids+=("$guid")
       printf 'GUID\t-\t%s\n' "$guid"
     fi
+
+    # VF MTU: a VF starts at 1500 and does not take the PF MTU. A VF given to
+    # a Pod is in the Pod's network namespace, so the host cannot read its MTU.
+    nets=(/sys/bus/pci/devices/"$bdf"/net/*)
+    if [[ ! -e "${nets[0]}" ]]; then
+      warn 2-1-6 "VF $bdf has no interface on the host (in a Pod?); mtu not checked"
+    else
+      mtu=$(cat "${nets[0]}/mtu")
+      if [[ "$mtu" == "$EXPECTED_MTU" ]]; then
+        pass 2-1-6 "VF $bdf mtu=$mtu"
+      else
+        fail 2-1-6 "VF $bdf mtu=$mtu (expected $EXPECTED_MTU)"
+      fi
+    fi
+    check_active_mtu "/sys/bus/pci/devices/$bdf" "VF $bdf"
   done
 
   # 2-1-7: the service recreates the VFs at boot with the same script. A unit
