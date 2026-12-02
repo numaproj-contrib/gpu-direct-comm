@@ -110,7 +110,7 @@ E2E tests validate the following two goals end to end:
 - **Goal 1 (IP assignment)**: A `dummy0` interface is created on every k3d node. DRANET publishes it as an allocatable device. When a Numaflow Pipeline with a `connectionType: direct` edge is deployed, `webhook-whereabouts-numanetwork` assigns an IP from `ipRange` via `whereabouts`. The Mutating Webhook injects the ResourceClaimTemplate into both vertices of the edge, so both vertex Pods receive a Secondary NIC. Real SR-IOV VF hardware is not required — `dummy0` stands in for a real Secondary NIC (dranet's own upstream E2E tests use the same technique).
 - **Goal 2 (DNS resolution)**: vertexDomainMutator injects a FQDN annotation on Pods. vertexDomainController registers DNS records in CoreDNS etcd. The test verifies that destination Pod IPs can be resolved via DNS from within the pipeline.
 
-**Prerequisite**: Complete the [Local Cluster](docs/setup-guide.md#1-local-cluster) environment setup first — all components (`whereabouts`, DRANET, `dranet` DeviceClass, controller manager, `webhook-whereabouts-numanetwork`, CoreDNS etcd backend) must be deployed and `READY`. Make sure unit tests (`make test`) pass before running E2E tests.
+**Prerequisite**: Complete the [Local Cluster](docs/setup-guide.md#local-cluster) environment setup first — all components (`whereabouts`, DRANET, `dranet` DeviceClass, controller manager, `webhook-whereabouts-numanetwork`, CoreDNS etcd backend) must be deployed and `READY`. Make sure unit tests (`make test`) pass before running E2E tests.
 
 To run all steps at once:
 
@@ -123,7 +123,7 @@ make test-e2e-full-local
 # ./hack/e2e-webhook-whereabouts.sh
 ```
 
-The individual steps below explain what the script does. Environment setup (dummy interface creation, DeviceClass, BYODP webhook configuration, etc.) is assumed to be complete — all checks in [setup-guide.md](docs/setup-guide.md#1-local-cluster) must pass.
+The individual steps below explain what the script does. Environment setup (dummy interface creation, DeviceClass, BYODP webhook configuration, etc.) is assumed to be complete — all checks in [setup-guide.md](docs/setup-guide.md#3-1-verification-script) must pass.
 
 #### 1. Deploy the Pipeline (NumaNetwork + ISBSvc + Pipeline)
 
@@ -227,7 +227,7 @@ E2E validation on bare-metal verifies the same Goal 1 (IP assignment) + Goal 2 (
 - No `dummy0` interface is needed — real SR-IOV VFs serve as the Secondary NIC.
 - IP verification uses the DRA ResourceClaim `networkData` instead of `docker exec`.
 
-**Prerequisite**: Complete the [Bare-metal Cluster](docs/setup-guide.md#2-bare-metal-cluster) environment setup first, and make sure all checks pass.
+**Prerequisite**: Complete the [Bare-metal Cluster](docs/setup-guide.md#bare-metal-cluster) environment setup first, and make sure all checks in the [verification script](docs/setup-guide.md#3-2-verification-script) pass.
 
 To run all steps at once:
 

@@ -24,7 +24,8 @@
       - [2-6-3. webhook-whereabouts-numanetwork のビルドとデプロイ](#2-6-3-webhook-whereabouts-numanetwork-のビルドとデプロイ)
       - [2-6-4. DRANET の BYODP webhook 連携設定](#2-6-4-dranet-の-byodp-webhook-連携設定)
       - [2-6-5. CoreDNS etcd バックエンドのセットアップ](#2-6-5-coredns-etcd-バックエンドのセットアップ)
-  - [3. 確認](#3-確認)
+  - [3. スクリプト](#3-スクリプト)
+    - [3-1. 確認スクリプト](#3-1-確認スクリプト)
 - [ベアメタルクラスタ](#ベアメタルクラスタ)
   - [0. 前提条件](#0-前提条件)
     - [0-1. ハードウェア前提条件](#0-1-ハードウェア前提条件)
@@ -52,7 +53,9 @@
       - [2-6-4. webhook-whereabouts-numanetwork のビルドとデプロイ](#2-6-4-webhook-whereabouts-numanetwork-のビルドとデプロイ)
       - [2-6-5. DRANET の BYODP webhook 連携設定](#2-6-5-dranet-の-byodp-webhook-連携設定)
       - [2-6-6. CoreDNS etcd バックエンドのセットアップ](#2-6-6-coredns-etcd-バックエンドのセットアップ)
-  - [確認](#確認)
+  - [3. スクリプト](#3-スクリプト-1)
+    - [3-1. 構築スクリプト（試作）](#3-1-構築スクリプト試作)
+    - [3-2. 確認スクリプト](#3-2-確認スクリプト)
 - [補足](#補足)
 
 ## ローカルクラスタ
@@ -386,7 +389,9 @@ kubectl delete pod dns-check --ignore-not-found
 
 > **Service CIDR に関する注意**: `etcd-coredns` Service には固定 ClusterIP（`10.43.200.53`）を設定しています。CoreDNS は `dnsPolicy: Default`（ノード DNS）で動作するため、クラスタ内 Service 名では etcd に接続できず、IP アドレスを直接指定する必要があるためです。ローカルクラスタ（k3s）は `config/coredns-etcd/local/` を使用し、このデフォルト値がそのまま適用されます。ベアメタルクラスタ（kubeadm）は `config/coredns-etcd/baremetal/` を使用し、`patch-clusterip.yaml` で環境の Service CIDR に合わせた ClusterIP に差し替えます。
 
-### 3. 確認
+### 3. スクリプト
+
+#### 3-1. 確認スクリプト
 
 全チェックを一括実行して、環境が完全に動作していることを確認します:
 
@@ -565,6 +570,8 @@ kubectl get pods -n monitoring
 ### 2. gpu-direct-comm 固有のセットアップ
 
 DRANET、`dranet` DeviceClass、whereabouts、cert-manager、および gpu-direct-comm 自身のコンポーネント（CRD、controller manager、`webhook-whereabouts-numanetwork`）は `numaflow-dra-ansible` に**含まれません**。以下の置き換えを除き、[ローカルクラスタ](#ローカルクラスタ)と同じ手順でインストールします。
+
+> この章の手順は、[3-1. 構築スクリプト（試作）](#3-1-構築スクリプト試作) でまとめて実行することもできます。
 
 インストール順序はコンポーネント間の依存関係に基づいています。各コンポーネントは前段のコンポーネントに依存します。
 
@@ -811,7 +818,7 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 # 期待値: VF ごとに 1 行、active_mtu: 4096 (5)
 ```
 
-`make verify-setup`（[確認](#確認)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-1-6]` の行で判定する。各ノードで `hack/verify-node-vf.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
+`make verify-setup`（[3-2. 確認スクリプト](#3-2-確認スクリプト)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-1-6]` の行で判定する。各ノードで `hack/verify-node-vf.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
 
 > **注：MAC を設定してから VF をドライバに結びつける理由**
 > - VF の node GUID（RDMA デバイスの識別子）は、PF の側で VF の MAC を設定したときに、NIC が MAC から作ります（MAC の前半 3 バイトと後半 3 バイトの間に `ff:fe` が入る）。MAC を一度も設定していない VF の GUID は `0` です。
@@ -1099,9 +1106,39 @@ kubectl -n kube-system exec etcd-coredns-0 -- etcdctl endpoint health
 
 > ローカルクラスタと同様に、`emptyDir` ストレージを使用する単一インスタンスの etcd です — Pod 再起動時にデータは失われます。設計背景の詳細は[ローカルクラスタ > 2-6-5](#2-6-5-coredns-etcd-バックエンドのセットアップ) を参照してください。
 
-### 確認
+### 3. スクリプト
 
-[ローカルクラスタ > 3. 確認](#3-確認) と同じスクリプトを実行します。環境は自動判定されます:
+#### 3-1. 構築スクリプト（試作）
+
+> **試作**：まだ実機のクラスタで流して確かめていません。初めて流すときは、先に `--check` を付けて、何を変えるかを見てください。
+
+[2. gpu-direct-comm 固有のセットアップ](#2-gpu-direct-comm-固有のセットアップ-1) を、上から順にまとめて実行します。このガイドと違うところだけを直すので、構築済みのクラスタでは何も変えません。kubectl でクラスタを操作でき、各ワーカーノードに ssh できる開発機で、リポジトリのルートから流します。
+
+```bash
+# 何も変えずに、直すところだけを表示する
+make setup-baremetal-check
+
+# 直す
+make setup-baremetal
+```
+
+| スクリプト | 流れる場所 | 担う手順 |
+|---|---|---|
+| `hack/setup-baremetal.sh` | 開発機 | 下の 2 本を順に流す。`make setup-baremetal` の中身 |
+| `hack/setup-node-vf.sh` | 各 GPU ノード（`setup-baremetal.sh` が，ノードにファイルを置かずに `ssh -t` で sudo を付けて流す．sudo のパスワードはノードごとに聞かれる） | 2-1 |
+| `hack/setup-cluster.sh` | 開発機 | 2-2〜2-6-6 |
+
+- **GPU ノード**: ResourceSlice に GPU（`gpu.nvidia.com`）を載せているノード。[3-2](#3-2-確認スクリプト) が確かめるノードと同じ。
+- **入力**: 手で書くのは `config/local.env.mk`（[2-6-2](#2-6-2-イメージ用レジストリの準備) のレジストリ）だけです。
+- **PF**: 各ノードで、ノードの状態から決めます。[2-1-7](#2-1-7-vf-作成の再起動後の永続化) で有効にした `sriov-vf@<PF>.service` があればその PF、なければリンクが up の Mellanox の PF です。どちらでも 1 つに決まらないとき（2 つのポートのリンクが up など）は止まります。使う PF を選んで 2-1-6・2-1-7 を手で行い、もう一度流してください。
+- **止まるところ**: 人が行う手順（2-1-5 のファームウェアの変更の後の再起動、PF を選ぶこと、2-6-2 の `config/local.env.mk` の作成など）では、終了コード 3 で止まります。その手順を済ませてから、もう一度流してください。
+- **`--check`**: ノード側は、変える操作の代わりに「would …」の行を出します。クラスタ側は、`kubectl apply` の代わりに `kubectl diff` で差分を出し、イメージのビルドと push はしません。
+- 結果は判定しないので、終わったら [3-2. 確認スクリプト](#3-2-確認スクリプト) を流してください。
+- スクリプトはこのガイドのコマンドに合わせてあります。このガイドのコマンドを変えたときは、スクリプトも直してください。
+
+#### 3-2. 確認スクリプト
+
+[ローカルクラスタ > 3-1. 確認スクリプト](#3-1-確認スクリプト) と同じスクリプトを実行します。環境は自動判定されます:
 
 ```bash
 make verify-setup
