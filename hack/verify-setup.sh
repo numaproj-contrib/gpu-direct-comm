@@ -160,11 +160,14 @@ echo ""
 # GUID. So hack/verify-node-vf.sh is streamed over ssh to every node that
 # publishes a GPU (where gpu-direct Pods run), and the GUIDs it reports are
 # compared across nodes. A node that cannot be reached over ssh is a warning.
+# The results of all nodes are kept and then reported in the guide's order:
+# 2-1-6 for every node, 2-1-6 across nodes, then 2-1-7 for every node.
 if [[ "${ENV}" == "baremetal" ]]; then
   echo "[SR-IOV VF]"
   NODE_VF_SCRIPT="$(dirname "$0")/verify-node-vf.sh"
   GPU_NODES=$(kubectl get resourceslice -o jsonpath='{range .items[?(@.spec.driver=="gpu.nvidia.com")]}{.spec.nodeName}{"\n"}{end}' 2>/dev/null | grep -v '^$' | sort -u || true)
   ALL_GUIDS=""
+  NODE_LINES=""   # <result> TAB <section> TAB <node>: <message>, in node order
   CHECKED_NODES=0
   if [[ -z "${GPU_NODES}" ]]; then
     fail "[2-1-6] no node publishes gpu.nvidia.com devices; cannot pick the worker nodes"
@@ -172,18 +175,31 @@ if [[ "${ENV}" == "baremetal" ]]; then
   for node in ${GPU_NODES}; do
     out=$(timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "${node}" 'bash -s' < "${NODE_VF_SCRIPT}" 2>/dev/null) && rc=0 || rc=$?
     if [[ "${rc}" -eq 255 || "${rc}" -eq 124 || -z "${out}" ]]; then
-      warn "[2-1-6] ${node}: cannot ssh; run hack/verify-node-vf.sh on the node"
+      NODE_LINES+="WARN"$'\t'"2-1-6"$'\t'"${node}: cannot ssh; run hack/verify-node-vf.sh on the node"$'\n'
       continue
     fi
     CHECKED_NODES=$((CHECKED_NODES + 1))
     while IFS=$'\t' read -r result section message; do
       case "${result}" in
-        PASS) pass "[${section}] ${node}: ${message}" ;;
-        FAIL) fail "[${section}] ${node}: ${message}" ;;
+        PASS|FAIL|WARN) NODE_LINES+="${result}"$'\t'"${section}"$'\t'"${node}: ${message}"$'\n' ;;
         GUID) ALL_GUIDS+="${message}"$'\n' ;;
       esac
     done <<< "${out}"
   done
+
+  # Reports the kept lines of one setup-guide section ($1), in node order.
+  report_node_lines() {
+    local result section message
+    while IFS=$'\t' read -r result section message; do
+      [[ "${section}" == "$1" ]] || continue
+      case "${result}" in
+        PASS) pass "[${section}] ${message}" ;;
+        FAIL) fail "[${section}] ${message}" ;;
+        WARN) warn "[${section}] ${message}" ;;
+      esac
+    done <<< "${NODE_LINES}"
+  }
+  report_node_lines 2-1-6
   if [[ "${CHECKED_NODES}" -ge 2 ]]; then
     DUP_GUIDS=$(printf '%s' "${ALL_GUIDS}" | sort | uniq -d | tr '\n' ' ')
     if [[ -n "${DUP_GUIDS}" ]]; then
@@ -192,6 +208,7 @@ if [[ "${ENV}" == "baremetal" ]]; then
       pass "[2-1-6] node_guid unique across ${CHECKED_NODES} nodes"
     fi
   fi
+  report_node_lines 2-1-7
   echo ""
 fi
 
@@ -214,9 +231,9 @@ if [[ "${ENV}" == "local" ]]; then
   # that DRANET publishes devices at all.
   RS_COUNT=$(kubectl get resourceslice --no-headers 2>/dev/null | wc -l || true)
   if [[ "${RS_COUNT}" -gt 0 ]]; then
-    pass "[2-1 ~ 2-3] ResourceSlice objects: ${RS_COUNT}"
+    pass "[2-3] ResourceSlice objects: ${RS_COUNT}"
   else
-    fail "[2-1 ~ 2-3] ResourceSlice objects: 0 (DRANET not publishing devices)"
+    fail "[2-3] ResourceSlice objects: 0 (DRANET not publishing devices)"
   fi
 else
   # baremetal needs a GPU and an SR-IOV VF on the *same* node, so assert per
@@ -229,7 +246,7 @@ else
   GPU_LINES=$(kubectl get resourceslice -o jsonpath='{range .items[?(@.spec.driver=="gpu.nvidia.com")]}{.spec.nodeName}{"\t"}{range .spec.devices[?(@.attributes.type.string=="gpu")]}{.name}{"("}{.attributes.productName.string}{") "}{end}{"\n"}{end}' 2>/dev/null || true)
   NODES=$(printf '%s\n%s\n' "${VF_LINES}" "${GPU_LINES}" | cut -f1 | grep -v '^$' | sort -u || true)
   if [[ -z "${NODES}" ]]; then
-    fail "[2-1 ~ 2-3] ResourceSlice: no node publishes dra.net or gpu.nvidia.com devices"
+    fail "[2-3] ResourceSlice: no node publishes dra.net or gpu.nvidia.com devices"
   else
     for node in ${NODES}; do
       vfs=$(printf '%s\n' "${VF_LINES}" | awk -F'\t' -v n="${node}" '$1==n{print $2}')
@@ -237,9 +254,9 @@ else
       vfs="${vfs% }"
       gpus="${gpus% }"
       if [[ -n "${vfs}" && -n "${gpus}" ]]; then
-        pass "[2-1 ~ 2-3] ResourceSlice ${node}: GPU ${gpus} / VF ${vfs}"
+        pass "[2-3] ResourceSlice ${node}: GPU ${gpus} / VF ${vfs}"
       else
-        fail "[2-1 ~ 2-3] ResourceSlice ${node}: GPU ${gpus:-none} / VF ${vfs:-none (dra.net/isSriovVf=true not published)}"
+        fail "[2-3] ResourceSlice ${node}: GPU ${gpus:-none} / VF ${vfs:-none (dra.net/isSriovVf=true not published)}"
       fi
     done
   fi

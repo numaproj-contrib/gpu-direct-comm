@@ -99,6 +99,14 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
 
+.PHONY: setup-baremetal
+setup-baremetal: ## Bring the bare-metal cluster to setup-guide section 2 (VFs on every GPU node, then the cluster).
+	./hack/setup-baremetal.sh
+
+.PHONY: setup-baremetal-check
+setup-baremetal-check: ## Show what setup-baremetal would change, and change nothing.
+	./hack/setup-baremetal.sh --check
+
 .PHONY: verify-setup
 verify-setup: ## Verify that the dev environment is fully operational (auto-detects local/baremetal)
 	./hack/verify-setup.sh
