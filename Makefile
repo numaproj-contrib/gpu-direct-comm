@@ -99,9 +99,37 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
 
+.PHONY: setup-baremetal-env
+setup-baremetal-env: ## Bring the bare-metal cluster to setup-guide chapters 2 and 3 (every GPU worker node, then the cluster).
+	./hack/setup-baremetal-env.sh
+
+.PHONY: setup-baremetal-env-check
+setup-baremetal-env-check: ## Show what setup-baremetal-env would change, and change nothing.
+	./hack/setup-baremetal-env.sh --check
+
+.PHONY: setup-node
+setup-node: ## Bring every GPU worker node to setup-guide chapter 2 (NIC, PCIe, GPU driver, SR-IOV VFs).
+	./hack/setup-baremetal-env.sh --nodes
+
+.PHONY: setup-node-check
+setup-node-check: ## Show what setup-node would change, and change nothing.
+	./hack/setup-baremetal-env.sh --nodes --check
+
+.PHONY: setup-cluster
+setup-cluster: ## Bring the bare-metal cluster to setup-guide chapter 3 (DRANET to CoreDNS).
+	./hack/setup-baremetal-env.sh --cluster
+
+.PHONY: setup-cluster-check
+setup-cluster-check: ## Show what setup-cluster would change, and change nothing.
+	./hack/setup-baremetal-env.sh --cluster --check
+
 .PHONY: verify-setup
-verify-setup: ## Verify that the dev environment is fully operational (auto-detects local/baremetal)
+verify-setup: ## Verify the environment against the setup guide (auto-detects local/baremetal; the node checks that need root are warnings).
 	./hack/verify-setup.sh
+
+.PHONY: verify-baremetal-env
+verify-baremetal-env: ## Verify the bare-metal environment, with the node checks that need root (sudo asks for the password once per node).
+	./hack/verify-setup.sh --env baremetal --sudo
 
 .PHONY: test-e2e-full-local
 test-e2e-full-local: ## Run full-flow E2E tests on local k3d cluster (dummy interfaces)
@@ -173,6 +201,19 @@ ensure-manager-kustomization:
 		'kind: Kustomization' \
 		'resources:' \
 		'- manager.yaml' > $(MANAGER_KUSTOMIZATION)
+
+# Not in git: `kustomize edit set image` writes the registry of the image into it.
+WEBHOOK_NN_KUSTOMIZATION := config/webhook-whereabouts-numanetwork/kustomization.yaml
+.PHONY: ensure-webhook-nn-kustomization
+ensure-webhook-nn-kustomization: ## Create config/webhook-whereabouts-numanetwork/kustomization.yaml if it is missing.
+	@test -f $(WEBHOOK_NN_KUSTOMIZATION) || printf '%s\n' \
+		'apiVersion: kustomize.config.k8s.io/v1beta1' \
+		'kind: Kustomization' \
+		'namespace: kube-system' \
+		'resources:' \
+		'- rbac.yaml' \
+		'- daemonset.yaml' \
+		'- service.yaml' > $(WEBHOOK_NN_KUSTOMIZATION)
 
 .PHONY: build-installer
 build-installer: manifests generate kustomize ensure-manager-kustomization ## Generate a consolidated YAML with CRDs and deployment.

@@ -110,7 +110,7 @@ E2E テストは以下の 2 つのゴールをエンドツーエンドで検証�
 - **Goal 1（IP 割当）**: 各 k3d ノードに `dummy0` インターフェースを作成し、DRANET がそれを割当可能なデバイスとして公開し、`connectionType: direct` エッジを持つ Numaflow Pipeline がデプロイされた際に `webhook-whereabouts-numanetwork` が `whereabouts` 経由で `ipRange` から IP を割り当てます。Mutating Webhook はエッジの両方の vertex に ResourceClaimTemplate を注入するため、両方の vertex Pod が Secondary NIC を受け取ります。実 SR-IOV VF ハードウェアは不要です — `dummy0` が実 Secondary NIC の代わりを務めます（dranet 自身の upstream E2E テストも同じ手法を使用しています）。
 - **Goal 2（DNS 名前解決）**: vertexDomainMutator が Pod に FQDN annotation を注入し、vertexDomainController が CoreDNS etcd に DNS レコードを登録し、パイプライン中の各 Pod から宛先 Pod の IP 一覧が DNS で取得できることを検証します。
 
-**前提条件**: まず[ローカルクラスタ](docs/setup-guide.ja.md#1-ローカルクラスタ)の環境セットアップを完了してください — すべてのコンポーネント（`whereabouts`、DRANET、`dranet` DeviceClass、controller manager、`webhook-whereabouts-numanetwork`、CoreDNS etcd バックエンド）がデプロイされ `READY` である必要があります。E2E テストの実行前にユニットテスト（`make test`）が通ることを確認してください。
+**前提条件**: まず[ローカルクラスタ](docs/setup-guide.ja.md#ローカルクラスタ)の環境セットアップを完了してください — すべてのコンポーネント（`whereabouts`、DRANET、`dranet` DeviceClass、controller manager、`webhook-whereabouts-numanetwork`、CoreDNS etcd バックエンド）がデプロイされ `READY` である必要があります。E2E テストの実行前にユニットテスト（`make test`）が通ることを確認してください。
 
 すべてのステップを一括実行するには:
 
@@ -123,7 +123,7 @@ make test-e2e-full-local
 # ./hack/e2e-webhook-whereabouts.sh
 ```
 
-以下の個別ステップは、スクリプトが行っている内容を説明しています。環境のセットアップ（dummy インターフェース作成、DeviceClass、BYODP webhook 連携設定など）は [setup-guide.ja.md](docs/setup-guide.ja.md#1-ローカルクラスタ) の確認セクションがすべて通っていることを前提とします。
+以下の個別ステップは、スクリプトが行っている内容を説明しています。環境のセットアップ（dummy インターフェース作成、DeviceClass、BYODP webhook 連携設定など）は [setup-guide.ja.md](docs/setup-guide.ja.md#3-1-確認スクリプト) の確認スクリプトがすべて通っていることを前提とします。
 
 #### 1. Pipeline のデプロイ（NumaNetwork + ISBSvc + Pipeline）
 
@@ -227,7 +227,7 @@ kubectl delete pod e2e-dns-test
 - `dummy0` インターフェースは不要 — 実 SR-IOV VF が Secondary NIC として機能します。
 - IP の検証には `docker exec` の代わりに DRA ResourceClaim の `networkData` を使用します。
 
-**前提条件**: まず[ベアメタルクラスタ](docs/setup-guide.ja.md#2-ベアメタルクラスタ)の環境セットアップを完了し、確認セクションがすべて通っていることを確認してください。
+**前提条件**: まず[ベアメタルクラスタ](docs/setup-guide.ja.md#ベアメタルクラスタ)の環境セットアップを完了し、[確認スクリプト](docs/setup-guide.ja.md#3-2-確認スクリプト)がすべて通っていることを確認してください。
 
 すべてのステップを一括実行するには:
 
@@ -257,7 +257,7 @@ kubectl describe pod -l numaflow.numaproj.io/pipeline-name=e2e-full-flow-pipelin
 
 #### 2. ipRange から IP が割り当てられたことを検証
 
-[ローカルクラスタのステップ 2](#2-ipRange から IP が割り当てられたことを検証) と同じです。
+[ローカルクラスタのステップ 2](#2-iprange-から-ip-が割り当てられたことを検証) と同じです。
 
 Secondary NIC のインターフェース名はハードウェアに依存します（例: `enp4s0f0v0`）。上記出力の `Interface` フィールドに表示されます。
 
