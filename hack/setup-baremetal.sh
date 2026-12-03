@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Runs docs/setup-guide.md, Bare-metal Cluster, section 2 end to end:
 #   2-1        hack/setup-node-vf.sh on every GPU worker node (sudo over ssh -t)
-#   2-2..2-6-6 hack/setup-cluster.sh against the cluster
+#   3-1-1..3-3-7 hack/setup-cluster.sh against the cluster
 # Section 1 (numaflow-dra-ansible) must be done first.
 #
 # Both scripts bring the cluster to the state in the guide and change only
@@ -51,5 +51,5 @@ for node in $nodes; do
   fi
 done
 
-log "2-2 to 2-6-6"
+log "3-1-1 to 3-3-7"
 ./hack/setup-cluster.sh "$@"

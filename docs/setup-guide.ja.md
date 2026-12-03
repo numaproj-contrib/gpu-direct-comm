@@ -12,20 +12,23 @@
     - [1-1. k3d クラスタの作成](#1-1-k3d-クラスタの作成)
     - [1-2. Numaflow のインストール](#1-2-numaflow-のインストール)
     - [1-3. InterStepBufferService (ISBSvc) の作成](#1-3-interstepbufferservice-isbsvc-の作成)
-  - [2. gpu-direct-comm 固有のセットアップ](#2-gpu-direct-comm-固有のセットアップ)
+  - [2. ワーカーノードのセットアップ](#2-ワーカーノードのセットアップ)
     - [2-1. dummy インターフェースの作成](#2-1-dummy-インターフェースの作成)
-    - [2-2. DRANET のインストール](#2-2-dranet-のインストール)
-    - [2-3. DeviceClass の作成](#2-3-deviceclass-の作成)
-    - [2-4. whereabouts のインストール](#2-4-whereabouts-のインストール)
-    - [2-5. cert-manager のインストール](#2-5-cert-manager-のインストール)
-    - [2-6. gpu-direct-comm のインストール](#2-6-gpu-direct-comm-のインストール)
-      - [2-6-1. gpu-direct-comm CRD のインストール](#2-6-1-gpu-direct-comm-crd-のインストール)
-      - [2-6-2. gpu-direct-comm controller manager のデプロイ](#2-6-2-gpu-direct-comm-controller-manager-のデプロイ)
-      - [2-6-3. webhook-whereabouts-numanetwork のビルドとデプロイ](#2-6-3-webhook-whereabouts-numanetwork-のビルドとデプロイ)
-      - [2-6-4. DRANET の BYODP webhook 連携設定](#2-6-4-dranet-の-byodp-webhook-連携設定)
-      - [2-6-5. CoreDNS etcd バックエンドのセットアップ](#2-6-5-coredns-etcd-バックエンドのセットアップ)
-  - [3. スクリプト](#3-スクリプト)
-    - [3-1. 確認スクリプト](#3-1-確認スクリプト)
+  - [3. クラスタのセットアップ](#3-クラスタのセットアップ)
+    - [3-1. Pod にインタフェースを割り当てるための準備](#3-1-pod-にインタフェースを割り当てるための準備)
+      - [3-1-1. DRANET のインストール](#3-1-1-dranet-のインストール)
+      - [3-1-2. DeviceClass の作成](#3-1-2-deviceclass-の作成)
+    - [3-2. インタフェースに IP を付けるための準備](#3-2-インタフェースに-ip-を付けるための準備)
+      - [3-2-1. whereabouts のインストール](#3-2-1-whereabouts-のインストール)
+    - [3-3. gpu-direct-comm のインストール](#3-3-gpu-direct-comm-のインストール)
+      - [3-3-1. cert-manager のインストール](#3-3-1-cert-manager-のインストール)
+      - [3-3-2. gpu-direct-comm CRD のインストール](#3-3-2-gpu-direct-comm-crd-のインストール)
+      - [3-3-3. gpu-direct-comm controller manager のデプロイ](#3-3-3-gpu-direct-comm-controller-manager-のデプロイ)
+      - [3-3-4. webhook-whereabouts-numanetwork のビルドとデプロイ](#3-3-4-webhook-whereabouts-numanetwork-のビルドとデプロイ)
+      - [3-3-5. DRANET の BYODP webhook 連携設定](#3-3-5-dranet-の-byodp-webhook-連携設定)
+      - [3-3-6. CoreDNS etcd バックエンドのセットアップ](#3-3-6-coredns-etcd-バックエンドのセットアップ)
+  - [4. スクリプト](#4-スクリプト)
+    - [4-1. 確認スクリプト](#4-1-確認スクリプト)
 - [ベアメタルクラスタ](#ベアメタルクラスタ)
   - [0. 前提条件](#0-前提条件)
     - [0-1. ハードウェア前提条件](#0-1-ハードウェア前提条件)
@@ -33,29 +36,33 @@
       - [0-1-2. d-plane NIC](#0-1-2-d-plane-nic)
     - [0-2. 必要なツール](#0-2-必要なツール)
   - [1. 前提環境（クラスタ・GPU・DRA・Numaflow）](#1-前提環境クラスタgpudranumaflow)
-  - [2. gpu-direct-comm 固有のセットアップ](#2-gpu-direct-comm-固有のセットアップ-1)
-    - [2-1. SR-IOV VF の準備](#2-1-sr-iov-vf-の準備)
+  - [2. ワーカーノードのセットアップ](#2-ワーカーノードのセットアップ-1)
+    - [2-1. NIC](#2-1-nic)
       - [2-1-1. RDMA 対応 NIC が認識されていることを確認する](#2-1-1-rdma-対応-nic-が認識されていることを確認する)
       - [2-1-2. ポートモードの確認](#2-1-2-ポートモードの確認)
       - [2-1-3. リンク状態の確認](#2-1-3-リンク状態の確認)
       - [2-1-4. VF の作成状況の確認](#2-1-4-vf-の作成状況の確認)
       - [2-1-5. ポートモードの変更 と VFの有効化](#2-1-5-ポートモードの変更-と-vfの有効化)
-      - [2-1-6. VFの作成](#2-1-6-vfの作成)
-      - [2-1-7. VF 作成の再起動後の永続化](#2-1-7-vf-作成の再起動後の永続化)
-    - [2-2. DRANET のインストール](#2-2-dranet-のインストール-1)
-    - [2-3. DeviceClass の作成](#2-3-deviceclass-の作成-1)
-    - [2-4. whereabouts のインストール](#2-4-whereabouts-のインストール-1)
-    - [2-5. cert-manager のインストール](#2-5-cert-manager-のインストール-1)
-    - [2-6. gpu-direct-comm のインストール](#2-6-gpu-direct-comm-のインストール-1)
-      - [2-6-1. gpu-direct-comm CRD のインストール](#2-6-1-gpu-direct-comm-crd-のインストール-1)
-      - [2-6-2. イメージ用レジストリの準備](#2-6-2-イメージ用レジストリの準備)
-      - [2-6-3. gpu-direct-comm controller manager のデプロイ](#2-6-3-gpu-direct-comm-controller-manager-のデプロイ)
-      - [2-6-4. webhook-whereabouts-numanetwork のビルドとデプロイ](#2-6-4-webhook-whereabouts-numanetwork-のビルドとデプロイ)
-      - [2-6-5. DRANET の BYODP webhook 連携設定](#2-6-5-dranet-の-byodp-webhook-連携設定)
-      - [2-6-6. CoreDNS etcd バックエンドのセットアップ](#2-6-6-coredns-etcd-バックエンドのセットアップ)
-  - [3. スクリプト](#3-スクリプト-1)
-    - [3-1. 構築スクリプト（試作）](#3-1-構築スクリプト試作)
-    - [3-2. 確認スクリプト](#3-2-確認スクリプト)
+    - [2-4. SR-IOV の VF](#2-4-sr-iov-の-vf)
+      - [2-4-1. VFの作成](#2-4-1-vfの作成)
+      - [2-4-2. VF 作成の再起動後の永続化](#2-4-2-vf-作成の再起動後の永続化)
+  - [3. クラスタのセットアップ](#3-クラスタのセットアップ-1)
+    - [3-1. Pod に VF を割り当てるための準備](#3-1-pod-に-vf-を割り当てるための準備)
+      - [3-1-1. DRANET のインストール](#3-1-1-dranet-のインストール-1)
+      - [3-1-2. DeviceClass の作成](#3-1-2-deviceclass-の作成-1)
+    - [3-2. VF に IP を付けるための準備](#3-2-vf-に-ip-を付けるための準備)
+      - [3-2-1. whereabouts のインストール](#3-2-1-whereabouts-のインストール-1)
+    - [3-3. gpu-direct-comm のインストール](#3-3-gpu-direct-comm-のインストール-1)
+      - [3-3-1. cert-manager のインストール](#3-3-1-cert-manager-のインストール-1)
+      - [3-3-2. gpu-direct-comm CRD のインストール](#3-3-2-gpu-direct-comm-crd-のインストール-1)
+      - [3-3-3. イメージ用レジストリの準備](#3-3-3-イメージ用レジストリの準備)
+      - [3-3-4. gpu-direct-comm controller manager のデプロイ](#3-3-4-gpu-direct-comm-controller-manager-のデプロイ)
+      - [3-3-5. webhook-whereabouts-numanetwork のビルドとデプロイ](#3-3-5-webhook-whereabouts-numanetwork-のビルドとデプロイ)
+      - [3-3-6. DRANET の BYODP webhook 連携設定](#3-3-6-dranet-の-byodp-webhook-連携設定)
+      - [3-3-7. CoreDNS etcd バックエンドのセットアップ](#3-3-7-coredns-etcd-バックエンドのセットアップ)
+  - [4. スクリプト](#4-スクリプト-1)
+    - [4-1. 構築スクリプト（試作）](#4-1-構築スクリプト試作)
+    - [4-2. 確認スクリプト](#4-2-確認スクリプト)
 - [補足](#補足)
 
 ## ローカルクラスタ
@@ -156,7 +163,9 @@ kubectl get isbsvc
 
 > これは `version: "latest"` で永続ストレージを持たない最小構成の ISBSvc です — Pod 再起動時にデータは失われます。ローカル開発にはこれで十分です。ベアメタルクラスタでは `numaflow-dra-ansible` が JetStream バージョンを固定し PersistentVolume を使用する本番向け ISBSvc をデプロイします。
 
-### 2. gpu-direct-comm 固有のセットアップ
+### 2. ワーカーノードのセットアップ
+
+DRANET が Pod に渡せるインタフェースを，各ノードに用意する．ローカルクラスタのノードは k3d のノードのコンテナで，[ベアメタルクラスタ](#ベアメタルクラスタ)の SR-IOV の VF の代わりに，dummy インタフェースを使う．
 
 #### 2-1. dummy インターフェースの作成
 
@@ -182,7 +191,17 @@ done
 
 次のステップで DRANET をインストールすると、各ノードで `dummy0` が自動検出され、Kubernetes の **ResourceSlice** オブジェクトとしてデバイスが公開されます。
 
-#### 2-2. DRANET のインストール
+### 3. クラスタのセットアップ
+
+各 Vertex の Pod にインタフェースを付け，IP を付けるための部品を入れる．
+
+> この章では，まだどの Pod にもインタフェースを付けない．ここで入れる部品は，Pipeline をデプロイしたときに働く．gpu-direct-comm の webhook が，Pipeline の Vertex に，`NumaNetwork` の `ResourceClaimTemplate`（コントローラが作る）を書き足す．Kubernetes がそこから Vertex の Pod ごとに `ResourceClaim` を作り，DRANET がインタフェースを Pod に付ける．IP は，DRANET が `webhook-whereabouts-numanetwork` に問い合わせ，webhook が whereabouts で割り当てる．
+
+#### 3-1. Pod にインタフェースを割り当てるための準備
+
+DRANET が各ノードのインタフェースを `ResourceSlice` として公開し，DeviceClass が，そのうちどれを Pod が要求できるかを Kubernetes に伝える．
+
+##### 3-1-1. DRANET のインストール
 
 DRANET は NIC を `ResourceSlice` オブジェクトとして公開し、Pod にアタッチする DRA（Dynamic Resource Allocation）driver です。
 
@@ -207,7 +226,7 @@ options:
         nodeFilters: ["server:*", "agent:*"]
 ```
 
-#### 2-3. DeviceClass の作成
+##### 3-1-2. DeviceClass の作成
 
 `DeviceClass` は、DRANET が公開したどのデバイスが割当対象かを Kubernetes に伝えます。`NumaNetwork.spec.refDeviceClass.name` はこのオブジェクトを参照する必要があります。ローカルクラスタでは `dummy` タイプのインターフェースのみにフィルタする DeviceClass を使用します:
 
@@ -222,7 +241,11 @@ kubectl get deviceclass dranet-e2e-local
 # 期待値: AGE 付きで DeviceClass が表示される
 ```
 
-#### 2-4. whereabouts のインストール
+#### 3-2. インタフェースに IP を付けるための準備
+
+whereabouts は，`NumaNetwork` の `ipRange` から IP を割り当てる IPAM である．これを DRANET とつなぐ部品は，gpu-direct-comm の CRD が要るので，3-3 で入れる（[3-3-4. webhook-whereabouts-numanetwork](#3-3-4-webhook-whereabouts-numanetwork-のビルドとデプロイ) と [3-3-5. DRANET の BYODP webhook 連携設定](#3-3-5-dranet-の-byodp-webhook-連携設定)）．
+
+##### 3-2-1. whereabouts のインストール
 
 whereabouts は、`webhook-whereabouts-numanetwork` が `NumaNetwork.spec.refResourceClaimDranet.ipRange` から IP を割り当てるために exec する CNI IPAM プラグインです。その DaemonSet はノードごとに flat な設定ファイル（`/etc/cni/net.d/whereabouts.d/whereabouts.conf`。IPPool CRD と通信するための kubeconfig を含む）も生成し、`webhook-whereabouts-numanetwork` はこれに依存します — webhook をデプロイする前にインストールしてください。
 
@@ -244,7 +267,11 @@ kubectl -n kube-system get ds whereabouts
 ```
 
 
-#### 2-5. cert-manager のインストール
+#### 3-3. gpu-direct-comm のインストール
+
+3-3-2〜3-3-6 は，本リポジトリのソースコードからビルドしたコンポーネントを入れる．3-3-1 は，controller manager の webhook が要る cert-manager を入れる．
+
+##### 3-3-1. cert-manager のインストール
 
 gpu-direct-comm の controller manager の webhook（`internal/webhook/v1alpha1`）は cert-manager が管理する TLS 証明書を必要とします（`config/default/kustomization.yaml` は `../certmanager` を含む）。
 
@@ -260,11 +287,7 @@ kubectl get pods -n cert-manager
 # 期待値: cert-manager, cert-manager-cainjector, cert-manager-webhook — すべて Running
 ```
 
-#### 2-6. gpu-direct-comm のインストール
-
-以下の 3 つのサブステップは、本リポジトリのソースコードからビルドしたコンポーネントをインストールします。
-
-##### 2-6-1. gpu-direct-comm CRD のインストール
+##### 3-3-2. gpu-direct-comm CRD のインストール
 
 ```bash
 make install
@@ -279,7 +302,7 @@ kubectl get crd numanetworks.numaflow.numaproj.io
 # 期待値: CREATED AT タイムスタンプ付きで CRD が表示される
 ```
 
-##### 2-6-2. gpu-direct-comm controller manager のデプロイ
+##### 3-3-3. gpu-direct-comm controller manager のデプロイ
 
 ```bash
 make docker-build IMG=controller:latest
@@ -295,7 +318,7 @@ kubectl get pods -n gpu-direct-comm-system
 # 期待値: gpu-direct-comm-controller-manager-... — Running, READY 1/1
 ```
 
-##### 2-6-3. webhook-whereabouts-numanetwork のビルドとデプロイ
+##### 3-3-4. webhook-whereabouts-numanetwork のビルドとデプロイ
 
 `webhook-whereabouts-numanetwork` は本リポジトリに実装された dranet BYODP（Bring Your Own DRANET Provider）用のカスタム webhook です（`cmd/webhook-whereabouts-numanetwork`、`internal/ipam`）。`NumaNetwork` の `ipRange` を解決し、`whereabouts` を exec して IP を割り当てます。
 
@@ -315,7 +338,7 @@ kubectl -n kube-system get pods -l app=webhook-whereabouts-numanetwork
 # 期待値: ノードごとに 1 Pod — すべて Running, READY 1/1
 ```
 
-##### 2-6-4. DRANET の BYODP webhook 連携設定
+##### 3-3-5. DRANET の BYODP webhook 連携設定
 
 このステップでは DRANET が IPAM を `webhook-whereabouts-numanetwork`（本プロジェクトで構築した webhook）に委譲するよう設定します。パッチは 3 種類の変更を行います:
 
@@ -344,7 +367,7 @@ kubectl -n kube-system rollout status ds/dranet --timeout=90s
 
 > dranet は `--webhook-url` の `/health` エンドポイントに起動時に到達できない場合、即座にクラッシュします（`Fatal`）。このため、このステップの*前に* `webhook-whereabouts-numanetwork` がデプロイ済みで `READY` でなければなりません — dranet を先に webhook モードに切り替え、その後に webhook をデプロイすると、crash-loop になります。
 
-##### 2-6-5. CoreDNS etcd バックエンドのセットアップ
+##### 3-3-6. CoreDNS etcd バックエンドのセットアップ
 
 CoreDNS の [etcd プラグイン](https://coredns.io/plugins/etcd/) を使用して、`vertexdomain.local` ゾーンの名前解決を提供します。このステップでは以下の 2 つをデプロイします：
 
@@ -389,9 +412,9 @@ kubectl delete pod dns-check --ignore-not-found
 
 > **Service CIDR に関する注意**: `etcd-coredns` Service には固定 ClusterIP（`10.43.200.53`）を設定しています。CoreDNS は `dnsPolicy: Default`（ノード DNS）で動作するため、クラスタ内 Service 名では etcd に接続できず、IP アドレスを直接指定する必要があるためです。ローカルクラスタ（k3s）は `config/coredns-etcd/local/` を使用し、このデフォルト値がそのまま適用されます。ベアメタルクラスタ（kubeadm）は `config/coredns-etcd/baremetal/` を使用し、`patch-clusterip.yaml` で環境の Service CIDR に合わせた ClusterIP に差し替えます。
 
-### 3. スクリプト
+### 4. スクリプト
 
-#### 3-1. 確認スクリプト
+#### 4-1. 確認スクリプト
 
 全チェックを一括実行して、環境が完全に動作していることを確認します:
 
@@ -472,6 +495,7 @@ make test-e2e-full-local
 実 NVIDIA GPU および SR-IOV VF ハードウェアを使用するマルチノードベアメタルクラスタで controller を動かす場合。
 
 ### 0. 前提条件
+
 #### 0-1. ハードウェア前提条件
 
 各ワーカーノードには以下のハードウェアが搭載されている必要があります。
@@ -567,30 +591,12 @@ kubectl get pods -n monitoring
 > # 期待値: numaflow-webhook — Running
 > ```
 
-### 2. gpu-direct-comm 固有のセットアップ
+### 2. ワーカーノードのセットアップ
 
-DRANET、`dranet` DeviceClass、whereabouts、cert-manager、および gpu-direct-comm 自身のコンポーネント（CRD、controller manager、`webhook-whereabouts-numanetwork`）は `numaflow-dra-ansible` に**含まれません**。以下の置き換えを除き、[ローカルクラスタ](#ローカルクラスタ)と同じ手順でインストールします。
+この章は，GPU のある各ワーカーノードで行う．GPUDirect RDMA のために，NIC，GPU と NIC の間の PCIe の経路，GPU のドライバを整え，最後に DRANET が Pod に渡す SR-IOV の VF を作る．NIC のファームウェアや GPU のドライバを変える手順は再起動が要るので，VF（2-4）は，その再起動の後に作る．
 
-> この章の手順は、[3-1. 構築スクリプト（試作）](#3-1-構築スクリプト試作) でまとめて実行することもできます。
+#### 2-1. NIC
 
-インストール順序はコンポーネント間の依存関係に基づいています。各コンポーネントは前段のコンポーネントに依存します。
-
-| ステップ | コンポーネント | 役割 | 依存先 |
-|---------|-------------|------|--------|
-| 1 | SR-IOV VF | 各ノードに仮想 NIC インターフェースを作成し、DRANET が検出できるようにする | ホストの NIC ハードウェア + OFED ドライバ |
-| 2 | DRANET | ノードのインターフェースをスキャンし、DRA 経由で `ResourceSlice` オブジェクトとして公開する | ノード上に VF が存在すること |
-| 3 | DeviceClass | どの `ResourceSlice` デバイスが割当対象かを Kubernetes に伝える CEL セレクタ | DRANET が VF を公開済みであること |
-| 4 | whereabouts | `ipRange` から IP を割り当てる CNI IPAM プラグイン。webhook が読むノードごとの設定ファイルも生成する | — |
-| 5 | cert-manager | controller manager の admission webhook 用の TLS 証明書を発行する | — |
-| 6 | gpu-direct-comm | controller + mutating webhook + BYODP webhook が VF 割当と IP 割当を結びつける | 上記すべて |
-
-> ステップ 4 と 5 はステップ 1〜3 に対する依存がなく、相互に任意の順序でインストールできますが、ステップ 6 の前に完了している必要があります。
-
-#### 2-1. SR-IOV VF の準備
-
-DRANET のインストール**前に**、各ワーカーノードの RDMA 対応 NIC 上に SR-IOV Virtual Function（VF）が存在している必要があります。DRANET の DaemonSet は起動時にノードのインターフェースをスキャンするため、VF がまだ存在しなければ `ResourceSlice` エントリとして表示されません。
-
-> VF の作成はノードごとに一度だけ行えば十分です（systemd で永続化すれば再起動後も維持されます — [2-1-7](#2-1-7-vf-作成の再起動後の永続化) 参照）。以前のセットアップで既に VF が存在する場合は、作り直さずに、[2-1-6](#2-1-6-vfの作成) の手順 4 で確かめてください。確かめが通らない場合は、手順 2・3 で作り直してください。MAC を設定する前にドライバに結びつけた VF は、見えていても、node GUID が RDMA CM で使えない値になっています。
 
 ##### 2-1-1. RDMA 対応 NIC が認識されていることを確認する
 
@@ -705,7 +711,13 @@ sudo reboot
 リブート後の確認：
 - `lspci | grep -i mellanox` で **"Ethernet controller"** と表示されること（モードを切り替えた場合）
 
-##### 2-1-6. VFの作成
+#### 2-4. SR-IOV の VF
+
+DRANET のインストール**前に**、各ワーカーノードの RDMA 対応 NIC 上に SR-IOV Virtual Function（VF）が存在している必要があります。DRANET の DaemonSet は起動時にノードのインターフェースをスキャンするため、VF がまだ存在しなければ `ResourceSlice` エントリとして表示されません。
+
+> VF の作成はノードごとに一度だけ行えば十分です（systemd で永続化すれば再起動後も維持されます — [2-4-2](#2-4-2-vf-作成の再起動後の永続化) 参照）。以前のセットアップで既に VF が存在する場合は、作り直さずに、[2-4-1](#2-4-1-vfの作成) の手順 4 で確かめてください。確かめが通らない場合は、手順 2・3 で作り直してください。MAC を設定する前にドライバに結びつけた VF は、見えていても、node GUID が RDMA CM で使えない値になっています。
+
+##### 2-4-1. VFの作成
 
 各ワーカーノードで行う。手順 1・3・4 は、その場で実行するコマンド。手順 2 はスクリプトのファイルを書き込むだけで、中身は手順 3 で初めて動く。
 
@@ -738,7 +750,7 @@ cat /sys/class/net/${IFACE}/device/sriov_totalvfs
 5. 自動の結びつけを戻し、各 VF を `mlx5_core` に結びつける
 6. 各 VF の MTU を 9000 にする（VF は PF の MTU を引き継がず、1500 で作られる）
 
-MAC は、VF をドライバに結びつける前に設定する必要がある。MTU は、9000 バイトのフレームを通すスイッチが要る（下の注）。2-1-7 の systemd サービスも、同じスクリプトを呼ぶので、MTU も起動のたびに設定し直される。
+MAC は、VF をドライバに結びつける前に設定する必要がある。MTU は、9000 バイトのフレームを通すスイッチが要る（下の注）。2-4-2 の systemd サービスも、同じスクリプトを呼ぶので、MTU も起動のたびに設定し直される。
 
 ```bash
 cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
@@ -818,7 +830,7 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 # 期待値: VF ごとに 1 行、active_mtu: 4096 (5)
 ```
 
-`make verify-setup`（[3-2. 確認スクリプト](#3-2-確認スクリプト)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-1-6]` の行で判定する。各ノードで `hack/verify-node-vf.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
+`make verify-setup`（[4-2. 確認スクリプト](#4-2-確認スクリプト)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-4-1]` の行で判定する。各ノードで `hack/verify-node-vf.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
 
 > **注：MAC を設定してから VF をドライバに結びつける理由**
 > - VF の node GUID（RDMA デバイスの識別子）は、PF の側で VF の MAC を設定したときに、NIC が MAC から作ります（MAC の前半 3 バイトと後半 3 バイトの間に `ff:fe` が入る）。MAC を一度も設定していない VF の GUID は `0` です。
@@ -831,7 +843,7 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 > - 通信の速度を高めるため，ジャンボフレームでよく使う 9000 にしています。
 > - ノードの間のスイッチのポートは、すべて 9000 バイトのフレームを通す必要があります。通さないと、大きいパケットが落ちます。
 > - VF は PF の MTU を引き継ぎません。PF が 9000 でも、VF は 1500 で作られます。そのため、スクリプトは各 VF の MTU も設定します。VF のインタフェースはドライバに結びつけるまでできないので、結びつけた後に設定します。
-> - MAC と同じく、`ip link set` で設定した MTU も、どこにも保存されないため，2-1-7 のサービスによって永続化します．
+> - MAC と同じく、`ip link set` で設定した MTU も、どこにも保存されないため，2-4-2 のサービスによって永続化します．
 > - MTUの値はpodの内部にも引き継がれます．
 
 > **注：VF のリンクは上げなくてよい**
@@ -840,11 +852,11 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 
 gpu-direct ワークロードを実行するすべてのワーカーノードで同じ操作を繰り返してください。
 
-##### 2-1-7. VF 作成の再起動後の永続化
+##### 2-4-2. VF 作成の再起動後の永続化
 
- 2-1-6 で行った VF の作成（`sriov_numvfs` への書き込み）と MAC の設定（`ip link set <PF> vf <N> mac ...`）は、動いているカーネルの状態（sysfs）を変えるだけで、どこにも保存されない。再起動すると、NIC のドライバは VF が 0個の状態から始まる。
+ 2-4-1 で行った VF の作成（`sriov_numvfs` への書き込み）と MAC の設定（`ip link set <PF> vf <N> mac ...`）は、動いているカーネルの状態（sysfs）を変えるだけで、どこにも保存されない。再起動すると、NIC のドライバは VF が 0個の状態から始まる。
 
-そこで、systemd のサービスで、起動のたびに 2-1-6 のスクリプトを動かす。サービスから `sriov_numvfs` に直接書くのではなく、スクリプトを呼ぶのは、node GUID を `0` にしないためである。`sriov_numvfs` に書くだけだと、VF は MAC がないまま作られた直後にドライバに結びつき、GUID は `0` のまま固まる（2-1-6 の注）。
+そこで、systemd のサービスで、起動のたびに 2-4-1 のスクリプトを動かす。サービスから `sriov_numvfs` に直接書くのではなく、スクリプトを呼ぶのは、node GUID を `0` にしないためである。`sriov_numvfs` に書くだけだと、VF は MAC がないまま作られた直後にドライバに結びつき、GUID は `0` のまま固まる（2-4-1 の注）。
 
 **oneshot サービスとは**：`Type=oneshot` の systemd サービスは、コマンドを 1 回動かし、コマンドが終わったら完了とする。デーモン（sshd、kubelet など）のようにプロセスが動き続けることはない。VF の作成は起動のたびに 1 回行えば済む作業なので、oneshot にする。
 
@@ -874,7 +886,7 @@ EOF
 | `sriov-vf@.service`（ファイル名） | `@` はテンプレートの印。`sriov-vf@<PF>.service` として有効にすると、`<PF>` が `%i` に入る |
 | `After=` / `Wants=network-online.target` | ネットワークの準備ができた後に動かす |
 | `Type=oneshot` | コマンドを 1 回動かし、終わったら完了とする |
-| `ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2` | 動かすコマンド。2-1-6 のスクリプトに、PF（`%i`）と VF の数（2）を渡す |
+| `ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2` | 動かすコマンド。2-4-1 のスクリプトに、PF（`%i`）と VF の数（2）を渡す |
 | `RemainAfterExit=yes` | コマンドが終わった後も、サービスを `active (exited)` として残す。同じ起動の中で 2 回動かず、結果を `systemctl status` で見られる |
 | `WantedBy=multi-user.target` | `enable` すると、起動のたびに動く |
 
@@ -895,7 +907,7 @@ sudo systemctl enable --now sriov-vf@${PF_NAME}.service
 ```
 
 - `daemon-reload` は、systemd にユニットのファイルを読み直させる。systemd は読み込んだユニットを覚えているので、これをしないと、書き直したファイル（`sriov_numvfs` に直接書く古い版を差し替えた場合など）が効かない。
-- `enable` は起動のたびに動くように登録し、`--now` は今すぐにも動かす。初めて入れるときはスクリプトが動き、VF を消して作り直すので、VF を使っている Pod があれば先に消しておく。サービスがすでに `active (exited)` なら、`--now` は動かし直さない。2-1-6 で作った VF はそのまま残り、新しい `ExecStart` は次の起動から効く。
+- `enable` は起動のたびに動くように登録し、`--now` は今すぐにも動かす。初めて入れるときはスクリプトが動き、VF を消して作り直すので、VF を使っている Pod があれば先に消しておく。サービスがすでに `active (exited)` なら、`--now` は動かし直さない。2-4-1 で作った VF はそのまま残り、新しい `ExecStart` は次の起動から効く。
 
 **手順 4. サービスを確かめる**
 
@@ -909,20 +921,44 @@ systemctl status sriov-vf@${PF_NAME}.service --no-pager | grep Active
 # 期待値: active (exited)
 ```
 
-`make verify-setup` は、`ExecStart` と `is-enabled` を全ワーカーノードで確かめ、`[2-1-7]` の行で判定する。
+`make verify-setup` は、`ExecStart` と `is-enabled` を全ワーカーノードで確かめ、`[2-4-2]` の行で判定する。
 
-#### 2-2. DRANET のインストール
+### 3. クラスタのセットアップ
+
+DRANET、`dranet` DeviceClass、whereabouts、cert-manager、および gpu-direct-comm 自身のコンポーネント（CRD、controller manager、`webhook-whereabouts-numanetwork`）は `numaflow-dra-ansible` に**含まれません**。以下の置き換えを除き、[ローカルクラスタ](#ローカルクラスタ)と同じ手順でインストールします。
+
+> この章の手順は、[4-1. 構築スクリプト（試作）](#4-1-構築スクリプト試作) でまとめて実行することもできます。
+
+> この章では，まだどの Pod にも VF を付けない．ここで入れる部品は，Pipeline をデプロイしたときに働く．gpu-direct-comm の webhook が，Pipeline の Vertex に，`NumaNetwork` の `ResourceClaimTemplate`（コントローラが作る）を書き足す．Kubernetes がそこから Vertex の Pod ごとに `ResourceClaim` を作り，DRANET が VF を Pod に付ける．IP は，DRANET が `webhook-whereabouts-numanetwork` に問い合わせ，webhook が whereabouts で割り当てる．
+
+インストール順序はコンポーネント間の依存関係に基づいています。各コンポーネントは前段のコンポーネントに依存します。
+
+| ステップ | コンポーネント | 役割 | 依存先 |
+|---------|-------------|------|--------|
+| 3-1-1 | DRANET | ノードのインターフェースをスキャンし、DRA 経由で `ResourceSlice` オブジェクトとして公開する | ノード上に [2-4](#2-4-sr-iov-の-vf) の VF が存在すること |
+| 3-1-2 | DeviceClass | どの `ResourceSlice` デバイスが割当対象かを Kubernetes に伝える CEL セレクタ | DRANET が VF を公開済みであること |
+| 3-2-1 | whereabouts | `ipRange` から IP を割り当てる CNI IPAM プラグイン。webhook が読むノードごとの設定ファイルも生成する | — |
+| 3-3-1 | cert-manager | controller manager の admission webhook 用の TLS 証明書を発行する | — |
+| 3-3-2〜3-3-7 | gpu-direct-comm | controller + mutating webhook + BYODP webhook が VF 割当と IP 割当を結びつける | 上記すべて |
+
+> 3-2-1 と 3-3-1 は 3-1 に依存しないので，3-1 との順序は問わない．ただし，3-3-2 の前に済ませておく必要がある．
+
+#### 3-1. Pod に VF を割り当てるための準備
+
+DRANET が各ノードの VF を `ResourceSlice` として公開し，DeviceClass が，そのうちどれを Pod が要求できるかを Kubernetes に伝える．
+
+##### 3-1-1. DRANET のインストール
 
 DRANET は各ノードのネットワークインターフェース（上で作成した VF を含む）をスキャンし、Kubernetes DRA 経由で `ResourceSlice` オブジェクトとして公開します。DRANET がなければ、クラスタは VF を Pod に割り当てる手段がありません。
 
-[ローカルクラスタ > 2-2. DRANET のインストール](#2-2-dranet-のインストール) と同一です。`DynamicResourceAllocation` feature gate は前段の ansible playbook（`feature_gates_dra_master` ロール）が有効化するため、DRANET インストール後に `kubectl get resourceslice` が空の場合は `k3d-config.yaml` の編集ではなく、そのロールの実行結果を確認してください（`k3d-config.yaml` はローカルクラスタにのみ適用されます）。インストール後、SR-IOV VF が DRANET に認識されていることを確認してください。
+[ローカルクラスタ > 3-1-1. DRANET のインストール](#3-1-1-dranet-のインストール) と同一です。`DynamicResourceAllocation` feature gate は前段の ansible playbook（`feature_gates_dra_master` ロール）が有効化するため、DRANET インストール後に `kubectl get resourceslice` が空の場合は `k3d-config.yaml` の編集ではなく、そのロールの実行結果を確認してください（`k3d-config.yaml` はローカルクラスタにのみ適用されます）。インストール後、SR-IOV VF が DRANET に認識されていることを確認してください。
 
 ```bash
 kubectl get resourceslice -o yaml | grep -A5 'ifName' | grep -C4 '192'
 # 期待値: VF のインターフェース名に対応するエントリが dra.net/type: sriov（または類似の値）とともに表示される
 ```
 
-#### 2-3. DeviceClass の作成
+##### 3-1-2. DeviceClass の作成
 
 `DeviceClass` は、DRANET が公開した `ResourceSlice` デバイスのうちどれが割当対象かをフィルタする CEL セレクタを定義します。DRANET の**後に**作成する必要があります。セレクタが参照する属性（例: `dra.net/sriov`）は、DRANET がデバイスを公開して初めて存在するためです。
 
@@ -952,23 +988,27 @@ kubectl get resourceslice <リソース名> -o yaml
 ```
 
 
-#### 2-4. whereabouts のインストール
+#### 3-2. VF に IP を付けるための準備
 
-[ローカルクラスタ > 2-4. whereabouts のインストール](#2-4-whereabouts-のインストール) と同一です。
+whereabouts は，`NumaNetwork` の `ipRange` から IP を割り当てる IPAM である．これを DRANET とつなぐ部品は，gpu-direct-comm の CRD が要るので，3-3 で入れる（[3-3-5. webhook-whereabouts-numanetwork](#3-3-5-webhook-whereabouts-numanetwork-のビルドとデプロイ) と [3-3-6. DRANET の BYODP webhook 連携設定](#3-3-6-dranet-の-byodp-webhook-連携設定)）．
 
-#### 2-5. cert-manager のインストール
+##### 3-2-1. whereabouts のインストール
 
-[ローカルクラスタ > 2-5. cert-manager のインストール](#2-5-cert-manager-のインストール) と同一です。
+[ローカルクラスタ > 3-2-1. whereabouts のインストール](#3-2-1-whereabouts-のインストール) と同一です。
 
-#### 2-6. gpu-direct-comm のインストール
+#### 3-3. gpu-direct-comm のインストール
 
-controller は `NumaNetwork` を `ResourceClaimTemplate`（DeviceClass を使用）に reconcile し、mutating webhook が Pipeline Pod にクレームを注入し、`webhook-whereabouts-numanetwork` が whereabouts を呼び出して IP を割り当てます。そのため、上流のコンポーネント（ステップ 1〜5）がすべて準備済みである必要があります。
+controller は `NumaNetwork` を `ResourceClaimTemplate`（DeviceClass を使用）に reconcile し、mutating webhook が Pipeline Pod にクレームを注入し、`webhook-whereabouts-numanetwork` が whereabouts を呼び出して IP を割り当てます。そのため、3-1・3-2・3-3-1 のコンポーネントがすべて準備済みである必要があります。
 
-ベアメタルノードは `k3d image import` が使えないため、イメージは各ノードが pull できるレジストリへ push する必要があります。以下のサブステップが [ローカルクラスタ > 2-6. gpu-direct-comm のインストール](#2-6-gpu-direct-comm-のインストール) の置き換えです。
+ベアメタルノードは `k3d image import` が使えないため、イメージは各ノードが pull できるレジストリへ push する必要があります。以下の項が [ローカルクラスタ > 3-3. gpu-direct-comm のインストール](#3-3-gpu-direct-comm-のインストール) の置き換えです。
 
-##### 2-6-1. gpu-direct-comm CRD のインストール
+##### 3-3-1. cert-manager のインストール
 
-[ローカルクラスタ > 2-6-1. gpu-direct-comm CRD のインストール](#2-6-1-gpu-direct-comm-crd-のインストール) と同一です。
+[ローカルクラスタ > 3-3-1. cert-manager のインストール](#3-3-1-cert-manager-のインストール) と同一です。
+
+##### 3-3-2. gpu-direct-comm CRD のインストール
+
+[ローカルクラスタ > 3-3-2. gpu-direct-comm CRD のインストール](#3-3-2-gpu-direct-comm-crd-のインストール) と同一です。
 
 ```bash
 make install
@@ -976,7 +1016,7 @@ kubectl get crd numanetworks.numaflow.numaproj.io
 # 期待値: CREATED AT タイムスタンプ付きで CRD が表示される
 ```
 
-##### 2-6-2. イメージ用レジストリの準備
+##### 3-3-3. イメージ用レジストリの準備
 
 ビルドを行うホストと、クラスタの全ノードの両方から到達可能なコンテナレジストリを用意（または既存のものを利用）してください（例: 社内Harbor等）。
 
@@ -989,7 +1029,7 @@ cp config/local.env.mk.template config/local.env.mk
 
 このファイルは gitignore されており、`make` 実行時に `-include` で自動的に読み込まれます。設定済みであれば、以下のコマンドから `IMG=...` 引数を省略できます。
 
-##### 2-6-3. gpu-direct-comm controller manager のデプロイ
+##### 3-3-4. gpu-direct-comm controller manager のデプロイ
 
 ```bash
 # config/local.env.mk を設定済みなら IMG= は省略可
@@ -1008,7 +1048,7 @@ kubectl get pods -n gpu-direct-comm-system
 # 期待値: gpu-direct-comm-controller-manager-... — Running, READY 1/1
 ```
 
-##### 2-6-4. webhook-whereabouts-numanetwork のビルドとデプロイ
+##### 3-3-5. webhook-whereabouts-numanetwork のビルドとデプロイ
 
 controller manager と異なり，このイメージには `docker-push`/`deploy` に相当する Make ターゲットがありません．`config/webhook-whereabouts-numanetwork/kustomization.yaml` は git に入っていません．`make ensure-webhook-nn-kustomization` で作り，`kustomize edit set image` でこれに `images:` トランスフォーマーを足します．
 
@@ -1030,9 +1070,9 @@ kubectl -n kube-system get pods -l app.kubernetes.io/name=webhook-whereabouts-nu
 # 期待値: DaemonSet がスケジュール可能な各ノードに1つずつ Pod — すべて Running, READY 1/1
 ```
 
-##### 2-6-5. DRANET の BYODP webhook 連携設定
+##### 3-3-6. DRANET の BYODP webhook 連携設定
 
-[ローカルクラスタ > 2-6-4. DRANET の BYODP webhook 連携設定](#2-6-4-dranet-の-byodp-webhook-連携設定) と同じですが、1点異なります: ベアメタルノードは `k3d image import` ではなくレジストリからイメージを pull します。固定された DRANET イメージがノードからアクセス可能なレジストリに存在することを確認してください:
+[ローカルクラスタ > 3-3-5. DRANET の BYODP webhook 連携設定](#3-3-5-dranet-の-byodp-webhook-連携設定) と同じですが、1点異なります: ベアメタルノードは `k3d image import` ではなくレジストリからイメージを pull します。固定された DRANET イメージがノードからアクセス可能なレジストリに存在することを確認してください:
 
 ```bash
 # ノードが gcr.io から直接 pull できる場合:
@@ -1047,11 +1087,11 @@ kubectl -n kube-system rollout status ds/dranet --timeout=90s
 
 ノードが `gcr.io` に到達できない場合は、まずイメージをプライベートレジストリにミラーリングし（`docker pull` + `docker tag` + `docker push`）、上記のパッチでミラーリングしたイメージリファレンスを使用してください。
 
-> ローカルクラスタと同様に、この固定タグを再利用する前に、公式 DRANET リリースに BYODP が含まれたか確認してください — 根拠と確認方法は[ローカルクラスタ > 2-6-4](#2-6-4-dranet-の-byodp-webhook-連携設定) を参照してください。
+> ローカルクラスタと同様に、この固定タグを再利用する前に、公式 DRANET リリースに BYODP が含まれたか確認してください — 根拠と確認方法は[ローカルクラスタ > 3-3-5](#3-3-5-dranet-の-byodp-webhook-連携設定) を参照してください。
 
-##### 2-6-6. CoreDNS etcd バックエンドのセットアップ
+##### 3-3-7. CoreDNS etcd バックエンドのセットアップ
 
-[ローカルクラスタ > 2-6-5. CoreDNS etcd バックエンドのセットアップ](#2-6-5-coredns-etcd-バックエンドのセットアップ) と同じ目的（`vertexdomain.local` ゾーンの名前解決）ですが、ベアメタル（kubeadm）環境では 2 点異なります：
+[ローカルクラスタ > 3-3-6. CoreDNS etcd バックエンドのセットアップ](#3-3-6-coredns-etcd-バックエンドのセットアップ) と同じ目的（`vertexdomain.local` ゾーンの名前解決）ですが、ベアメタル（kubeadm）環境では 2 点異なります：
 
 1. **Service CIDR**: `etcd-coredns` Service の固定 ClusterIP（`10.43.200.53`）は k3s のデフォルト Service CIDR（`10.43.0.0/16`）向けです。kubeadm 環境の Service CIDR が異なる場合、`config/coredns-etcd/baremetal/patch-clusterip.yaml` で差し替えます
 2. **CoreDNS 設定方法**: k3s は `coredns-custom` ConfigMap を Corefile に自動インポートしますが、kubeadm の CoreDNS はこの機能を持ちません。`coredns` ConfigMap の Corefile を直接編集します
@@ -1104,15 +1144,15 @@ kubectl -n kube-system exec etcd-coredns-0 -- etcdctl endpoint health
 # 期待値: 127.0.0.1:2379 is healthy: successfully committed proposal: took = ...
 ```
 
-> ローカルクラスタと同様に、`emptyDir` ストレージを使用する単一インスタンスの etcd です — Pod 再起動時にデータは失われます。設計背景の詳細は[ローカルクラスタ > 2-6-5](#2-6-5-coredns-etcd-バックエンドのセットアップ) を参照してください。
+> ローカルクラスタと同様に、`emptyDir` ストレージを使用する単一インスタンスの etcd です — Pod 再起動時にデータは失われます。設計背景の詳細は[ローカルクラスタ > 3-3-6](#3-3-6-coredns-etcd-バックエンドのセットアップ) を参照してください。
 
-### 3. スクリプト
+### 4. スクリプト
 
-#### 3-1. 構築スクリプト（試作）
+#### 4-1. 構築スクリプト（試作）
 
 > **試作**：まだ実機のクラスタで流して確かめていません。初めて流すときは、先に `--check` を付けて、何を変えるかを見てください。
 
-[2. gpu-direct-comm 固有のセットアップ](#2-gpu-direct-comm-固有のセットアップ-1) を、上から順にまとめて実行します。このガイドと違うところだけを直すので、構築済みのクラスタでは何も変えません。kubectl でクラスタを操作でき、各ワーカーノードに ssh できる開発機で、リポジトリのルートから流します。
+[2. gpu-direct-comm 固有のセットアップ](#3-クラスタのセットアップ-1) を、上から順にまとめて実行します。このガイドと違うところだけを直すので、構築済みのクラスタでは何も変えません。kubectl でクラスタを操作でき、各ワーカーノードに ssh できる開発機で、リポジトリのルートから流します。
 
 ```bash
 # 何も変えずに、直すところだけを表示する
@@ -1126,26 +1166,26 @@ make setup-baremetal
 |---|---|---|
 | `hack/setup-baremetal.sh` | 開発機 | 下の 2 本を順に流す。`make setup-baremetal` の中身 |
 | `hack/setup-node-vf.sh` | 各 GPU ノード（`setup-baremetal.sh` が，ノードにファイルを置かずに `ssh -t` で sudo を付けて流す．sudo のパスワードはノードごとに聞かれる） | 2-1 |
-| `hack/setup-cluster.sh` | 開発機 | 2-2〜2-6-6 |
+| `hack/setup-cluster.sh` | 開発機 | 3-1-1〜3-3-7 |
 
-- **GPU ノード**: ResourceSlice に GPU（`gpu.nvidia.com`）を載せているノード。[3-2](#3-2-確認スクリプト) が確かめるノードと同じ。
-- **入力**: 手で書くのは `config/local.env.mk`（[2-6-2](#2-6-2-イメージ用レジストリの準備) のレジストリ）だけです。
-- **PF**: 各ノードで、ノードの状態から決めます。[2-1-7](#2-1-7-vf-作成の再起動後の永続化) で有効にした `sriov-vf@<PF>.service` があればその PF、なければリンクが up の Mellanox の PF です。どちらでも 1 つに決まらないとき（2 つのポートのリンクが up など）は止まります。使う PF を選んで 2-1-6・2-1-7 を手で行い、もう一度流してください。
-- **止まるところ**: 人が行う手順（2-1-5 のファームウェアの変更の後の再起動、PF を選ぶこと、2-6-2 の `config/local.env.mk` の作成など）では、終了コード 3 で止まります。その手順を済ませてから、もう一度流してください。
+- **GPU ノード**: ResourceSlice に GPU（`gpu.nvidia.com`）を載せているノード。[4-2](#4-2-確認スクリプト) が確かめるノードと同じ。
+- **入力**: 手で書くのは `config/local.env.mk`（[3-3-3](#3-3-3-イメージ用レジストリの準備) のレジストリ）だけです。
+- **PF**: 各ノードで、ノードの状態から決めます。[2-4-2](#2-4-2-vf-作成の再起動後の永続化) で有効にした `sriov-vf@<PF>.service` があればその PF、なければリンクが up の Mellanox の PF です。どちらでも 1 つに決まらないとき（2 つのポートのリンクが up など）は止まります。使う PF を選んで 2-4-1・2-4-2 を手で行い、もう一度流してください。
+- **止まるところ**: 人が行う手順（2-1-5 のファームウェアの変更の後の再起動、PF を選ぶこと、3-3-3 の `config/local.env.mk` の作成など）では、終了コード 3 で止まります。その手順を済ませてから、もう一度流してください。
 - **`--check`**: ノード側は、変える操作の代わりに「would …」の行を出します。クラスタ側は、`kubectl apply` の代わりに `kubectl diff` で差分を出し、イメージのビルドと push はしません。
-- 結果は判定しないので、終わったら [3-2. 確認スクリプト](#3-2-確認スクリプト) を流してください。
+- 結果は判定しないので、終わったら [4-2. 確認スクリプト](#4-2-確認スクリプト) を流してください。
 - スクリプトはこのガイドのコマンドに合わせてあります。このガイドのコマンドを変えたときは、スクリプトも直してください。
 
-#### 3-2. 確認スクリプト
+#### 4-2. 確認スクリプト
 
-[ローカルクラスタ > 3-1. 確認スクリプト](#3-1-確認スクリプト) と同じスクリプトを実行します。環境は自動判定されます:
+[ローカルクラスタ > 4-1. 確認スクリプト](#4-1-確認スクリプト) と同じスクリプトを実行します。環境は自動判定されます:
 
 ```bash
 make verify-setup
 # または: ./hack/verify-setup.sh
 ```
 
-ベアメタルでは `kubectl config current-context` のチェックが自動的にスキップされ、`[SR-IOV VF]` のチェック（[2-1-6](#2-1-6-vfの作成)・[2-1-7](#2-1-7-vf-作成の再起動後の永続化)）が加わります。ResourceSlice に GPU を載せているノードごとに、`hack/verify-node-vf.sh` を ssh で流します。ssh できないノードは ⚠️ で示し、失敗にはしません。そのときは、そのノードで `ssh <ノード> 'bash -s' < hack/verify-node-vf.sh` を実行してください。
+ベアメタルでは `kubectl config current-context` のチェックが自動的にスキップされ、`[SR-IOV VF]` のチェック（[2-4-1](#2-4-1-vfの作成)・[2-4-2](#2-4-2-vf-作成の再起動後の永続化)）が加わります。ResourceSlice に GPU を載せているノードごとに、`hack/verify-node-vf.sh` を ssh で流します。ssh できないノードは ⚠️ で示し、失敗にはしません。そのときは、そのノードで `ssh <ノード> 'bash -s' < hack/verify-node-vf.sh` を実行してください。
 
 すべてのチェックが通ったら、統合 E2E テストで vertexDomain の全フロー（M1〜M6）を検証できます:
 

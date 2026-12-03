@@ -39,18 +39,18 @@ DEVICECLASS_NAME="dranet-e2e-${ENV}"
 
 # Section numbers in docs/setup-guide.md, reported alongside each check so a
 # failure points straight at the step that did not take effect. The baremetal
-# guide inserts "2-6-2. Container registry", shifting every later 2-6-x by one,
+# guide inserts "3-3-3. Container registry", shifting every later 2-6-x by one,
 # and folds cluster/GPU/DRA/Numaflow into a single section 1.
 if [[ "${ENV}" == "local" ]]; then
-  SEC_DRA_API="2-2"; SEC_GPU_DRA="-"
+  SEC_DRA_API="3-1-1"; SEC_GPU_DRA="-"
   SEC_NUMAFLOW="1-2"; SEC_ISBSVC="1-3"
-  SEC_CONTROLLER="2-6-2"; SEC_WEBHOOK_NN="2-6-3"
-  SEC_BYODP="2-6-4"; SEC_COREDNS="2-6-5"
+  SEC_CONTROLLER="3-3-3"; SEC_WEBHOOK_NN="3-3-4"
+  SEC_BYODP="3-3-5"; SEC_COREDNS="3-3-6"
 else
   SEC_DRA_API="1"; SEC_GPU_DRA="1"
   SEC_NUMAFLOW="1"; SEC_ISBSVC="1"
-  SEC_CONTROLLER="2-6-3"; SEC_WEBHOOK_NN="2-6-4"
-  SEC_BYODP="2-6-5"; SEC_COREDNS="2-6-6"
+  SEC_CONTROLLER="3-3-4"; SEC_WEBHOOK_NN="3-3-5"
+  SEC_BYODP="3-3-6"; SEC_COREDNS="3-3-7"
 fi
 
 # --- Helpers -----------------------------------------------------------------
@@ -154,14 +154,14 @@ fi
 
 echo ""
 
-# SR-IOV VFs on the worker nodes (baremetal only; setup-guide 2-1-6, 2-1-7).
+# SR-IOV VFs on the worker nodes (baremetal only; setup-guide 2-4-1, 2-4-2).
 # RDMA CM in a Pod needs each VF's node GUID derived from its MAC, and only
 # the node itself can show it: the ResourceSlice publishes the MAC, not the
 # GUID. So hack/verify-node-vf.sh is streamed over ssh to every node that
 # publishes a GPU (where gpu-direct Pods run), and the GUIDs it reports are
 # compared across nodes. A node that cannot be reached over ssh is a warning.
 # The results of all nodes are kept and then reported in the guide's order:
-# 2-1-6 for every node, 2-1-6 across nodes, then 2-1-7 for every node.
+# 2-4-1 for every node, 2-4-1 across nodes, then 2-4-2 for every node.
 if [[ "${ENV}" == "baremetal" ]]; then
   echo "[SR-IOV VF]"
   NODE_VF_SCRIPT="$(dirname "$0")/verify-node-vf.sh"
@@ -170,12 +170,12 @@ if [[ "${ENV}" == "baremetal" ]]; then
   NODE_LINES=""   # <result> TAB <section> TAB <node>: <message>, in node order
   CHECKED_NODES=0
   if [[ -z "${GPU_NODES}" ]]; then
-    fail "[2-1-6] no node publishes gpu.nvidia.com devices; cannot pick the worker nodes"
+    fail "[2-4-1] no node publishes gpu.nvidia.com devices; cannot pick the worker nodes"
   fi
   for node in ${GPU_NODES}; do
     out=$(timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "${node}" 'bash -s' < "${NODE_VF_SCRIPT}" 2>/dev/null) && rc=0 || rc=$?
     if [[ "${rc}" -eq 255 || "${rc}" -eq 124 || -z "${out}" ]]; then
-      NODE_LINES+="WARN"$'\t'"2-1-6"$'\t'"${node}: cannot ssh; run hack/verify-node-vf.sh on the node"$'\n'
+      NODE_LINES+="WARN"$'\t'"2-4-1"$'\t'"${node}: cannot ssh; run hack/verify-node-vf.sh on the node"$'\n'
       continue
     fi
     CHECKED_NODES=$((CHECKED_NODES + 1))
@@ -199,30 +199,30 @@ if [[ "${ENV}" == "baremetal" ]]; then
       esac
     done <<< "${NODE_LINES}"
   }
-  report_node_lines 2-1-6
+  report_node_lines 2-4-1
   if [[ "${CHECKED_NODES}" -ge 2 ]]; then
     DUP_GUIDS=$(printf '%s' "${ALL_GUIDS}" | sort | uniq -d | tr '\n' ' ')
     if [[ -n "${DUP_GUIDS}" ]]; then
-      fail "[2-1-6] node_guid shared between nodes: ${DUP_GUIDS% }"
+      fail "[2-4-1] node_guid shared between nodes: ${DUP_GUIDS% }"
     else
-      pass "[2-1-6] node_guid unique across ${CHECKED_NODES} nodes"
+      pass "[2-4-1] node_guid unique across ${CHECKED_NODES} nodes"
     fi
   fi
-  report_node_lines 2-1-7
+  report_node_lines 2-4-2
   echo ""
 fi
 
 # 3. DRA device supply (NIC driver, DeviceClass, published devices)
 echo "[DRA]"
-# DRANET is the NIC-side DRA driver, installed in setup-guide 2-2.
-check_ds "2-2" dranet
+# DRANET is the NIC-side DRA driver, installed in setup-guide 3-1-1.
+check_ds "3-1-1" dranet
 
 # DeviceClass next: the device checks below assert the attribute this
 # DeviceClass selects on, so they carry no meaning without it.
 if kubectl get deviceclass "${DEVICECLASS_NAME}" >/dev/null 2>&1; then
-  pass "[2-3] DeviceClass ${DEVICECLASS_NAME} exists"
+  pass "[3-1-2] DeviceClass ${DEVICECLASS_NAME} exists"
 else
-  fail "[2-3] DeviceClass ${DEVICECLASS_NAME} not found"
+  fail "[3-1-2] DeviceClass ${DEVICECLASS_NAME} not found"
 fi
 
 # Then the devices it is supposed to select.
@@ -231,9 +231,9 @@ if [[ "${ENV}" == "local" ]]; then
   # that DRANET publishes devices at all.
   RS_COUNT=$(kubectl get resourceslice --no-headers 2>/dev/null | wc -l || true)
   if [[ "${RS_COUNT}" -gt 0 ]]; then
-    pass "[2-3] ResourceSlice objects: ${RS_COUNT}"
+    pass "[3-1-2] ResourceSlice objects: ${RS_COUNT}"
   else
-    fail "[2-3] ResourceSlice objects: 0 (DRANET not publishing devices)"
+    fail "[3-1-2] ResourceSlice objects: 0 (DRANET not publishing devices)"
   fi
 else
   # baremetal needs a GPU and an SR-IOV VF on the *same* node, so assert per
@@ -246,7 +246,7 @@ else
   GPU_LINES=$(kubectl get resourceslice -o jsonpath='{range .items[?(@.spec.driver=="gpu.nvidia.com")]}{.spec.nodeName}{"\t"}{range .spec.devices[?(@.attributes.type.string=="gpu")]}{.name}{"("}{.attributes.productName.string}{") "}{end}{"\n"}{end}' 2>/dev/null || true)
   NODES=$(printf '%s\n%s\n' "${VF_LINES}" "${GPU_LINES}" | cut -f1 | grep -v '^$' | sort -u || true)
   if [[ -z "${NODES}" ]]; then
-    fail "[2-3] ResourceSlice: no node publishes dra.net or gpu.nvidia.com devices"
+    fail "[3-1-2] ResourceSlice: no node publishes dra.net or gpu.nvidia.com devices"
   else
     for node in ${NODES}; do
       vfs=$(printf '%s\n' "${VF_LINES}" | awk -F'\t' -v n="${node}" '$1==n{print $2}')
@@ -254,9 +254,9 @@ else
       vfs="${vfs% }"
       gpus="${gpus% }"
       if [[ -n "${vfs}" && -n "${gpus}" ]]; then
-        pass "[2-3] ResourceSlice ${node}: GPU ${gpus} / VF ${vfs}"
+        pass "[3-1-2] ResourceSlice ${node}: GPU ${gpus} / VF ${vfs}"
       else
-        fail "[2-3] ResourceSlice ${node}: GPU ${gpus:-none} / VF ${vfs:-none (dra.net/isSriovVf=true not published)}"
+        fail "[3-1-2] ResourceSlice ${node}: GPU ${gpus:-none} / VF ${vfs:-none (dra.net/isSriovVf=true not published)}"
       fi
     done
   fi
@@ -265,12 +265,12 @@ echo ""
 
 # 4. whereabouts
 echo "[whereabouts]"
-check_ds "2-4" whereabouts
+check_ds "3-2-1" whereabouts
 WA_CONF=$(kubectl -n kube-system exec ds/whereabouts -- cat /host/etc/cni/net.d/whereabouts.d/whereabouts.conf 2>/dev/null || true)
 if echo "${WA_CONF}" | grep -q "kubeconfig"; then
-  pass "[2-4] whereabouts config: kubeconfig field present"
+  pass "[3-2-1] whereabouts config: kubeconfig field present"
 else
-  fail "[2-4] whereabouts config: kubeconfig field not found"
+  fail "[3-2-1] whereabouts config: kubeconfig field not found"
 fi
 echo ""
 
@@ -278,9 +278,9 @@ echo ""
 echo "[cert-manager]"
 CM_PODS=$(kubectl get pods -n cert-manager --no-headers 2>/dev/null | grep -c "Running" || true)
 if [[ "${CM_PODS}" -ge 3 ]]; then
-  pass "[2-5] cert-manager: ${CM_PODS} pods Running"
+  pass "[3-3-1] cert-manager: ${CM_PODS} pods Running"
 else
-  fail "[2-5] cert-manager: ${CM_PODS} pods Running (expected >= 3)"
+  fail "[3-3-1] cert-manager: ${CM_PODS} pods Running (expected >= 3)"
 fi
 echo ""
 
@@ -289,9 +289,9 @@ echo "[gpu-direct-comm]"
 
 # CRD
 if kubectl get crd numanetworks.numaflow.numaproj.io >/dev/null 2>&1; then
-  pass "[2-6-1] NumaNetwork CRD registered"
+  pass "[3-3-2] NumaNetwork CRD registered"
 else
-  fail "[2-6-1] NumaNetwork CRD not found"
+  fail "[3-3-2] NumaNetwork CRD not found"
 fi
 
 # Controller manager

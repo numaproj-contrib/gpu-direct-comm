@@ -12,20 +12,23 @@ This guide explains how to set up the environments used by gpu-direct-comm. Choo
     - [1-1. k3d cluster creation](#1-1-k3d-cluster-creation)
     - [1-2. Numaflow installation](#1-2-numaflow-installation)
     - [1-3. InterStepBufferService (ISBSvc) creation](#1-3-interstepbufferservice-isbsvc-creation)
-  - [2. gpu-direct-comm environment setup](#2-gpu-direct-comm-environment-setup)
+  - [2. Worker node setup](#2-worker-node-setup)
     - [2-1. Dummy interface creation](#2-1-dummy-interface-creation)
-    - [2-2. DRANET installation](#2-2-dranet-installation)
-    - [2-3. DeviceClass creation](#2-3-deviceclass-creation)
-    - [2-4. whereabouts installation](#2-4-whereabouts-installation)
-    - [2-5. cert-manager installation](#2-5-cert-manager-installation)
-    - [2-6. gpu-direct-comm installation](#2-6-gpu-direct-comm-installation)
-      - [2-6-1. gpu-direct-comm CRD installation](#2-6-1-gpu-direct-comm-crd-installation)
-      - [2-6-2. gpu-direct-comm controller manager deployment](#2-6-2-gpu-direct-comm-controller-manager-deployment)
-      - [2-6-3. webhook-whereabouts-numanetwork build and deployment](#2-6-3-webhook-whereabouts-numanetwork-build-and-deployment)
-      - [2-6-4. DRANET BYODP webhook integration](#2-6-4-dranet-byodp-webhook-integration)
-      - [2-6-5. CoreDNS etcd backend setup](#2-6-5-coredns-etcd-backend-setup)
-  - [3. Scripts](#3-scripts)
-    - [3-1. Verification script](#3-1-verification-script)
+  - [3. Cluster setup](#3-cluster-setup)
+    - [3-1. Preparing to attach interfaces to Pods](#3-1-preparing-to-attach-interfaces-to-pods)
+      - [3-1-1. DRANET installation](#3-1-1-dranet-installation)
+      - [3-1-2. DeviceClass creation](#3-1-2-deviceclass-creation)
+    - [3-2. Preparing to assign IPs to interfaces](#3-2-preparing-to-assign-ips-to-interfaces)
+      - [3-2-1. whereabouts installation](#3-2-1-whereabouts-installation)
+    - [3-3. Installing gpu-direct-comm](#3-3-installing-gpu-direct-comm)
+      - [3-3-1. cert-manager installation](#3-3-1-cert-manager-installation)
+      - [3-3-2. gpu-direct-comm CRD installation](#3-3-2-gpu-direct-comm-crd-installation)
+      - [3-3-3. gpu-direct-comm controller manager deployment](#3-3-3-gpu-direct-comm-controller-manager-deployment)
+      - [3-3-4. webhook-whereabouts-numanetwork build and deployment](#3-3-4-webhook-whereabouts-numanetwork-build-and-deployment)
+      - [3-3-5. DRANET BYODP webhook integration](#3-3-5-dranet-byodp-webhook-integration)
+      - [3-3-6. CoreDNS etcd backend setup](#3-3-6-coredns-etcd-backend-setup)
+  - [4. Scripts](#4-scripts)
+    - [4-1. Verification script](#4-1-verification-script)
 - [Bare-metal Cluster](#bare-metal-cluster)
   - [0. Prerequisites](#0-prerequisites)
     - [0-1. Hardware prerequisites](#0-1-hardware-prerequisites)
@@ -33,29 +36,33 @@ This guide explains how to set up the environments used by gpu-direct-comm. Choo
       - [0-1-2. d-plane NIC](#0-1-2-d-plane-nic)
     - [0-2. Required tools](#0-2-required-tools)
   - [1. Prerequisite environment (cluster, GPU, DRA, Numaflow)](#1-prerequisite-environment-cluster-gpu-dra-numaflow)
-  - [2. gpu-direct-comm environment setup](#2-gpu-direct-comm-environment-setup-1)
-    - [2-1. SR-IOV VF preparation](#2-1-sr-iov-vf-preparation)
+  - [2. Worker node setup](#2-worker-node-setup-1)
+    - [2-1. NIC](#2-1-nic)
       - [2-1-1. Verify the RDMA-capable NIC is recognized](#2-1-1-verify-the-rdma-capable-nic-is-recognized)
       - [2-1-2. Check port mode](#2-1-2-check-port-mode)
       - [2-1-3. Check link state](#2-1-3-check-link-state)
       - [2-1-4. Check VF creation status](#2-1-4-check-vf-creation-status)
       - [2-1-5. Change port mode and enable SR-IOV](#2-1-5-change-port-mode-and-enable-sr-iov)
-      - [2-1-6. Create VFs](#2-1-6-create-vfs)
-      - [2-1-7. Make VF creation persistent across reboots](#2-1-7-make-vf-creation-persistent-across-reboots)
-    - [2-2. DRANET installation](#2-2-dranet-installation-1)
-    - [2-3. DeviceClass creation](#2-3-deviceclass-creation-1)
-    - [2-4. whereabouts installation](#2-4-whereabouts-installation-1)
-    - [2-5. cert-manager installation](#2-5-cert-manager-installation-1)
-    - [2-6. gpu-direct-comm installation](#2-6-gpu-direct-comm-installation-1)
-      - [2-6-1. gpu-direct-comm CRD installation](#2-6-1-gpu-direct-comm-crd-installation-1)
-      - [2-6-2. Prepare an image registry](#2-6-2-prepare-an-image-registry)
-      - [2-6-3. gpu-direct-comm controller manager deployment](#2-6-3-gpu-direct-comm-controller-manager-deployment)
-      - [2-6-4. webhook-whereabouts-numanetwork build and deployment](#2-6-4-webhook-whereabouts-numanetwork-build-and-deployment)
-      - [2-6-5. DRANET BYODP webhook integration](#2-6-5-dranet-byodp-webhook-integration)
-      - [2-6-6. CoreDNS etcd backend setup](#2-6-6-coredns-etcd-backend-setup)
-  - [3. Scripts](#3-scripts-1)
-    - [3-1. Setup script (prototype)](#3-1-setup-script-prototype)
-    - [3-2. Verification script](#3-2-verification-script)
+    - [2-4. SR-IOV VFs](#2-4-sr-iov-vfs)
+      - [2-4-1. Create VFs](#2-4-1-create-vfs)
+      - [2-4-2. Make VF creation persistent across reboots](#2-4-2-make-vf-creation-persistent-across-reboots)
+  - [3. Cluster setup](#3-cluster-setup-1)
+    - [3-1. Preparing to attach VFs to Pods](#3-1-preparing-to-attach-vfs-to-pods)
+      - [3-1-1. DRANET installation](#3-1-1-dranet-installation-1)
+      - [3-1-2. DeviceClass creation](#3-1-2-deviceclass-creation-1)
+    - [3-2. Preparing to assign IPs to VFs](#3-2-preparing-to-assign-ips-to-vfs)
+      - [3-2-1. whereabouts installation](#3-2-1-whereabouts-installation-1)
+    - [3-3. Installing gpu-direct-comm](#3-3-installing-gpu-direct-comm-1)
+      - [3-3-1. cert-manager installation](#3-3-1-cert-manager-installation-1)
+      - [3-3-2. gpu-direct-comm CRD installation](#3-3-2-gpu-direct-comm-crd-installation-1)
+      - [3-3-3. Prepare an image registry](#3-3-3-prepare-an-image-registry)
+      - [3-3-4. gpu-direct-comm controller manager deployment](#3-3-4-gpu-direct-comm-controller-manager-deployment)
+      - [3-3-5. webhook-whereabouts-numanetwork build and deployment](#3-3-5-webhook-whereabouts-numanetwork-build-and-deployment)
+      - [3-3-6. DRANET BYODP webhook integration](#3-3-6-dranet-byodp-webhook-integration)
+      - [3-3-7. CoreDNS etcd backend setup](#3-3-7-coredns-etcd-backend-setup)
+  - [4. Scripts](#4-scripts-1)
+    - [4-1. Setup script (prototype)](#4-1-setup-script-prototype)
+    - [4-2. Verification script](#4-2-verification-script)
 - [Notes](#notes)
 
 ## Local Cluster
@@ -156,7 +163,9 @@ kubectl get isbsvc
 
 > This deploys a minimal ISBSvc with `version: "latest"` and no persistent storage — data is lost on Pod restart. This is acceptable for local development. The Bare-metal Cluster uses a production-grade ISBSvc deployed by `numaflow-dra-ansible` with pinned JetStream version and PersistentVolume-backed storage.
 
-### 2. gpu-direct-comm environment setup
+### 2. Worker node setup
+
+Prepare each node so that DRANET finds an interface it can give to Pods. On the Local Cluster the nodes are the k3d node containers, and a dummy interface stands in for the SR-IOV VF of the [Bare-metal Cluster](#bare-metal-cluster).
 
 #### 2-1. Dummy interface creation
 
@@ -182,7 +191,17 @@ done
 
 When DRANET is installed in the next step, it will auto-detect `dummy0` on each node and publish the devices as Kubernetes **ResourceSlice** objects.
 
-#### 2-2. DRANET installation
+### 3. Cluster setup
+
+Install the components that attach an interface to each Vertex Pod and give it an IP.
+
+> Nothing is attached to a Pod in this chapter. The components installed here act when a Pipeline is deployed: the gpu-direct-comm webhook adds the `ResourceClaimTemplate` of the `NumaNetwork` (created by the controller) to the vertices of the Pipeline, Kubernetes creates a `ResourceClaim` for each Vertex Pod from it, and DRANET attaches an interface to the Pod. DRANET gets the IP for it from `webhook-whereabouts-numanetwork`, which allocates the IP with whereabouts.
+
+#### 3-1. Preparing to attach interfaces to Pods
+
+DRANET publishes the interfaces of each node as `ResourceSlice` objects, and the DeviceClass tells Kubernetes which of them a Pod can claim.
+
+##### 3-1-1. DRANET installation
 
 DRANET is the DRA (Dynamic Resource Allocation) driver that publishes NICs as `ResourceSlice` objects and attaches them to Pods.
 
@@ -207,7 +226,7 @@ options:
         nodeFilters: ["server:*", "agent:*"]
 ```
 
-#### 2-3. DeviceClass creation
+##### 3-1-2. DeviceClass creation
 
 A `DeviceClass` tells Kubernetes which DRANET-published devices are eligible for allocation. `NumaNetwork.spec.refDeviceClass.name` must reference this object. The local cluster uses a DeviceClass that filters to `dummy` type interfaces only:
 
@@ -222,7 +241,11 @@ kubectl get deviceclass dranet-e2e-local
 # Expected: the DeviceClass with AGE
 ```
 
-#### 2-4. whereabouts installation
+#### 3-2. Preparing to assign IPs to interfaces
+
+whereabouts is the IPAM that allocates IPs from the `ipRange` of a `NumaNetwork`. The parts that connect it to DRANET need the gpu-direct-comm CRD, so they are installed in 3-3: [3-3-4. webhook-whereabouts-numanetwork](#3-3-4-webhook-whereabouts-numanetwork-build-and-deployment) and [3-3-5. DRANET BYODP webhook integration](#3-3-5-dranet-byodp-webhook-integration).
+
+##### 3-2-1. whereabouts installation
 
 whereabouts is the CNI IPAM plugin that `webhook-whereabouts-numanetwork` execs to allocate IPs from `NumaNetwork.spec.refResourceClaimDranet.ipRange`. Its DaemonSet also writes a per-node flat config file (`/etc/cni/net.d/whereabouts.d/whereabouts.conf`, including a kubeconfig for talking to the IPPool CRDs) that `webhook-whereabouts-numanetwork` depends on — install it before deploying the webhook.
 
@@ -238,7 +261,11 @@ kubectl -n kube-system exec ds/whereabouts -- cat /host/etc/cni/net.d/whereabout
 # Expected: JSON with "kubeconfig" field pointing to a valid path
 ```
 
-#### 2-5. cert-manager installation
+#### 3-3. Installing gpu-direct-comm
+
+3-3-2 to 3-3-6 install the components built from this repository's source code. 3-3-1 installs cert-manager, which the controller manager's webhook needs.
+
+##### 3-3-1. cert-manager installation
 
 The gpu-direct-comm controller manager's webhook (`internal/webhook/v1alpha1`) requires TLS certificates managed by cert-manager (`config/default/kustomization.yaml` includes `../certmanager`).
 
@@ -254,11 +281,7 @@ kubectl get pods -n cert-manager
 # Expected: cert-manager, cert-manager-cainjector, cert-manager-webhook — all Running
 ```
 
-#### 2-6. gpu-direct-comm installation
-
-The following sub-steps install components built from this repository's source code.
-
-##### 2-6-1. gpu-direct-comm CRD installation
+##### 3-3-2. gpu-direct-comm CRD installation
 
 ```bash
 make install
@@ -273,7 +296,7 @@ kubectl get crd numanetworks.numaflow.numaproj.io
 # Expected: the CRD with CREATED AT timestamp
 ```
 
-##### 2-6-2. gpu-direct-comm controller manager deployment
+##### 3-3-3. gpu-direct-comm controller manager deployment
 
 ```bash
 make docker-build IMG=controller:latest
@@ -289,7 +312,7 @@ kubectl get pods -n gpu-direct-comm-system
 # Expected: gpu-direct-comm-controller-manager-... — Running, READY 1/1
 ```
 
-##### 2-6-3. webhook-whereabouts-numanetwork build and deployment
+##### 3-3-4. webhook-whereabouts-numanetwork build and deployment
 
 `webhook-whereabouts-numanetwork` is the custom dranet BYODP (Bring Your Own DRANET Provider) webhook implemented in this repository (`cmd/webhook-whereabouts-numanetwork`, `internal/ipam`). It resolves a `NumaNetwork`'s `ipRange` and execs `whereabouts` to allocate an IP.
 
@@ -309,7 +332,7 @@ kubectl -n kube-system get pods -l app=webhook-whereabouts-numanetwork
 # Expected: one Pod per node — all Running, READY 1/1
 ```
 
-##### 2-6-4. DRANET BYODP webhook integration
+##### 3-3-5. DRANET BYODP webhook integration
 
 This step configures DRANET to delegate IPAM to `webhook-whereabouts-numanetwork` (the webhook built by this project). The patch applies three types of changes:
 
@@ -338,7 +361,7 @@ kubectl -n kube-system rollout status ds/dranet --timeout=90s
 
 > dranet crashes immediately (`Fatal`) if it cannot reach the `/health` endpoint of the `--webhook-url` on startup. Therefore, `webhook-whereabouts-numanetwork` must be deployed and `READY` *before* this step — switching dranet to webhook mode first and deploying the webhook afterward will cause a crash-loop.
 
-##### 2-6-5. CoreDNS etcd backend setup
+##### 3-3-6. CoreDNS etcd backend setup
 
 This step sets up name resolution for the `vertexdomain.local` zone using CoreDNS's [etcd plugin](https://coredns.io/plugins/etcd/). It deploys two components:
 
@@ -383,9 +406,9 @@ kubectl delete pod dns-check --ignore-not-found
 
 > **Service CIDR note**: The `etcd-coredns` Service uses a fixed ClusterIP (`10.43.200.53`). CoreDNS runs with `dnsPolicy: Default` (node DNS) and cannot resolve cluster-internal Service names, so the etcd endpoint must be an IP address. The Local Cluster overlay (`config/coredns-etcd/local/`) uses this default value for the k3s Service CIDR (`10.43.0.0/16`). The Bare-metal Cluster overlay (`config/coredns-etcd/baremetal/`) overrides it via `patch-clusterip.yaml` to match the kubeadm Service CIDR.
 
-### 3. Scripts
+### 4. Scripts
 
-#### 3-1. Verification script
+#### 4-1. Verification script
 
 Run all checks at once to confirm the environment is fully operational:
 
@@ -466,6 +489,7 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md#local-cluster) for details.
 For running the controller on a multi-node bare-metal cluster with real NVIDIA GPU and SR-IOV VF hardware.
 
 ### 0. Prerequisites
+
 #### 0-1. Hardware prerequisites
 
 Each worker node must have the following hardware installed.
@@ -561,30 +585,12 @@ kubectl get pods -n monitoring
 > # Expected: numaflow-webhook — Running
 > ```
 
-### 2. gpu-direct-comm environment setup
+### 2. Worker node setup
 
-DRANET, the `dranet` DeviceClass, whereabouts, cert-manager, and gpu-direct-comm's own components (CRD, controller manager, `webhook-whereabouts-numanetwork`) are **not** part of `numaflow-dra-ansible`. Install them the same way as the [Local Cluster](#local-cluster) flow, with the substitutions noted below.
+Do this chapter on every GPU worker node. It prepares the NIC, the PCIe path between the GPU and the NIC, and the GPU driver for GPUDirect RDMA, and then creates the SR-IOV VFs that DRANET gives to Pods. Some steps change the NIC firmware or the GPU driver and need a reboot; the VFs (2-4) are created after that reboot.
 
-> You can also run this whole section at once with [3-1. Setup script (prototype)](#3-1-setup-script-prototype).
+#### 2-1. NIC
 
-The install order reflects a dependency chain: each component relies on the one before it.
-
-| Step | Component | Role | Depends on |
-|------|-----------|------|------------|
-| 1 | SR-IOV VF | Creates virtual NIC interfaces on each node for DRANET to discover | Host NIC hardware + OFED driver |
-| 2 | DRANET | Scans node interfaces and publishes them as `ResourceSlice` objects via DRA | VFs existing on the node |
-| 3 | DeviceClass | CEL selector that tells Kubernetes which `ResourceSlice` devices are allocatable | DRANET publishing the VFs |
-| 4 | whereabouts | CNI IPAM plugin that allocates IPs from `ipRange`; writes per-node config that the webhook reads | — |
-| 5 | cert-manager | Issues TLS certificates for the controller manager's admission webhook | — |
-| 6 | gpu-direct-comm | Controller + mutating webhook + BYODP webhook that ties VF allocation to IP assignment | All of the above |
-
-> Steps 4 and 5 have no dependency on steps 1–3 and can be installed in any order relative to them, but must complete before step 6.
-
-#### 2-1. SR-IOV VF preparation
-
-SR-IOV Virtual Functions (VFs) must exist on each worker node's RDMA-capable NIC **before** DRANET is installed. DRANET's DaemonSet scans node interfaces on startup — if VFs do not exist yet, they will not appear as `ResourceSlice` entries.
-
-> VF creation only needs to be done once per node (it persists across reboots if made persistent via systemd — see [2-1-7](#2-1-7-make-vf-creation-persistent-across-reboots)). If your environment already has VFs from a previous setup, check them with Step 4 of [2-1-6](#2-1-6-create-vfs) instead of creating them again. If a check fails, recreate them with Steps 2 and 3: VFs that were bound to the driver before their MAC was set have a node GUID that RDMA CM cannot use, even though they are visible.
 
 ##### 2-1-1. Verify the RDMA-capable NIC is recognized
 
@@ -698,7 +704,13 @@ sudo reboot
 After reboot, verify:
 - `lspci | grep -i mellanox` should show **"Ethernet controller"** (if you switched mode)
 
-##### 2-1-6. Create VFs
+#### 2-4. SR-IOV VFs
+
+SR-IOV Virtual Functions (VFs) must exist on each worker node's RDMA-capable NIC **before** DRANET is installed. DRANET's DaemonSet scans node interfaces on startup — if VFs do not exist yet, they will not appear as `ResourceSlice` entries.
+
+> VF creation only needs to be done once per node (it persists across reboots if made persistent via systemd — see [2-4-2](#2-4-2-make-vf-creation-persistent-across-reboots)). If your environment already has VFs from a previous setup, check them with Step 4 of [2-4-1](#2-4-1-create-vfs) instead of creating them again. If a check fails, recreate them with Steps 2 and 3: VFs that were bound to the driver before their MAC was set have a node GUID that RDMA CM cannot use, even though they are visible.
+
+##### 2-4-1. Create VFs
 
 Do this on each worker node. Steps 1, 3 and 4 are commands you run. Step 2 only writes a script file; nothing in it runs until step 3.
 
@@ -731,7 +743,7 @@ The script below is written to `/usr/local/sbin/sriov-vf-create.sh`. Given a PF 
 5. turns automatic binding back on and binds each VF to `mlx5_core`
 6. sets the MTU of each VF to 9000 (a VF does not take the PF MTU; it starts at 1500)
 
-The MAC must be set before the VF is bound to the driver, and the MTU needs a switch that passes 9000-byte frames (see the notes below). The systemd service in 2-1-7 calls the same script, so the MTUs are also set again at every boot.
+The MAC must be set before the VF is bound to the driver, and the MTU needs a switch that passes 9000-byte frames (see the notes below). The systemd service in 2-4-2 calls the same script, so the MTUs are also set again at every boot.
 
 ```bash
 cat <<'EOF' | sudo tee /usr/local/sbin/sriov-vf-create.sh
@@ -809,7 +821,7 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 # Expected: one line per VF, active_mtu: 4096 (5)
 ```
 
-`make verify-setup` (see [3-2. Verification script](#3-2-verification-script)) checks the same on every worker node, plus that node GUIDs do not repeat across nodes, in its `[2-1-6]` lines. It runs `hack/verify-node-vf.sh` on each node over ssh, so it needs passwordless ssh from where you run it to the worker nodes.
+`make verify-setup` (see [4-2. Verification script](#4-2-verification-script)) checks the same on every worker node, plus that node GUIDs do not repeat across nodes, in its `[2-4-1]` lines. It runs `hack/verify-node-vf.sh` on each node over ssh, so it needs passwordless ssh from where you run it to the worker nodes.
 
 > **Note: why the MAC is set before the VF is bound to the driver**
 > - The VF node GUID (the RDMA device identifier) is generated by the NIC from the MAC when the VF MAC is set from the PF side (`ff:fe` is inserted between the upper and lower 3 bytes of the MAC). A VF whose MAC has never been set has GUID `0`.
@@ -822,7 +834,7 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 > - The MTU is set to 9000, a common jumbo-frame size, to raise the transfer speed.
 > - Every switch port between the nodes must pass 9000-byte frames. Otherwise, large packets are dropped.
 > - A VF does not take the PF MTU: it is created with 1500 even when the PF has 9000. The script therefore sets the MTU of each VF as well. The VF interface does not exist until the VF is bound to the driver, so the MTU is set after the bind.
-> - Like the MAC, the MTU set with `ip link set` is not stored anywhere, so the 2-1-7 service makes it persistent.
+> - Like the MAC, the MTU set with `ip link set` is not stored anywhere, so the 2-4-2 service makes it persistent.
 > - The MTU value is kept inside the Pod as well.
 
 > **Note: you do not need to bring the VF links up**
@@ -831,11 +843,11 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 
 Repeat on every worker node that will run gpu-direct workloads.
 
-##### 2-1-7. Make VF creation persistent across reboots
+##### 2-4-2. Make VF creation persistent across reboots
 
-Creating the VFs (writing to `sriov_numvfs`) and setting their MACs (`ip link set <PF> vf <N> mac ...`) in 2-1-6 only change the state of the running kernel (sysfs). Neither is stored anywhere, so after a reboot the NIC driver starts again with zero VFs.
+Creating the VFs (writing to `sriov_numvfs`) and setting their MACs (`ip link set <PF> vf <N> mac ...`) in 2-4-1 only change the state of the running kernel (sysfs). Neither is stored anywhere, so after a reboot the NIC driver starts again with zero VFs.
 
-A systemd service therefore runs the 2-1-6 script at every boot. The service calls the script instead of writing to `sriov_numvfs` directly, so that the node GUID does not become `0`. If you only write to `sriov_numvfs`, each VF is bound to the driver right after it is created, before it has a MAC, and its GUID stays `0` (see the note in 2-1-6).
+A systemd service therefore runs the 2-4-1 script at every boot. The service calls the script instead of writing to `sriov_numvfs` directly, so that the node GUID does not become `0`. If you only write to `sriov_numvfs`, each VF is bound to the driver right after it is created, before it has a MAC, and its GUID stays `0` (see the note in 2-4-1).
 
 **What a oneshot service is.** A systemd service of `Type=oneshot` runs a command once and is done when the command exits; it does not keep a process running like a daemon (sshd, kubelet). Creating VFs is a one-time job per boot, so it is a oneshot service.
 
@@ -865,7 +877,7 @@ EOF
 | `sriov-vf@.service` (file name) | `@` makes this a template unit. Enabling `sriov-vf@<PF>.service` passes `<PF>` as `%i` |
 | `After=` / `Wants=network-online.target` | run after the network is up |
 | `Type=oneshot` | run the command once; the service is finished when it exits |
-| `ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2` | the command: the 2-1-6 script, for PF `%i`, with 2 VFs |
+| `ExecStart=/usr/local/sbin/sriov-vf-create.sh %i 2` | the command: the 2-4-1 script, for PF `%i`, with 2 VFs |
 | `RemainAfterExit=yes` | keep the service `active (exited)` after the command exits, so it is not run again during the same boot and its result can be read with `systemctl status` |
 | `WantedBy=multi-user.target` | run it at every boot once `enable`d |
 
@@ -886,7 +898,7 @@ sudo systemctl enable --now sriov-vf@${PF_NAME}.service
 ```
 
 - `daemon-reload` makes systemd read the unit file again. systemd keeps the unit it loaded, so without it a rewritten file (for example, replacing an older version that wrote `sriov_numvfs` directly) has no effect.
-- `enable` registers the service to run at every boot; `--now` also starts it now. On a first install it runs the script, which removes and re-creates the VFs, so delete any Pod that uses them first. If the service is already `active (exited)`, `--now` does not run it again: the VFs created in 2-1-6 stay as they are, and the new `ExecStart` takes effect at the next boot.
+- `enable` registers the service to run at every boot; `--now` also starts it now. On a first install it runs the script, which removes and re-creates the VFs, so delete any Pod that uses them first. If the service is already `active (exited)`, `--now` does not run it again: the VFs created in 2-4-1 stay as they are, and the new `ExecStart` takes effect at the next boot.
 
 **Step 4. Confirm the service**
 
@@ -900,20 +912,44 @@ systemctl status sriov-vf@${PF_NAME}.service --no-pager | grep Active
 # Expected: active (exited)
 ```
 
-`make verify-setup` checks the `ExecStart` and `is-enabled` lines on every worker node, in its `[2-1-7]` lines.
+`make verify-setup` checks the `ExecStart` and `is-enabled` lines on every worker node, in its `[2-4-2]` lines.
 
-#### 2-2. DRANET installation
+### 3. Cluster setup
+
+DRANET, the `dranet` DeviceClass, whereabouts, cert-manager, and gpu-direct-comm's own components (CRD, controller manager, `webhook-whereabouts-numanetwork`) are **not** part of `numaflow-dra-ansible`. Install them the same way as the [Local Cluster](#local-cluster) flow, with the substitutions noted below.
+
+> You can also run this whole chapter at once with [4-1. Setup script (prototype)](#4-1-setup-script-prototype).
+
+> Nothing is attached to a Pod in this chapter. The components installed here act when a Pipeline is deployed: the gpu-direct-comm webhook adds the `ResourceClaimTemplate` of the `NumaNetwork` (created by the controller) to the vertices of the Pipeline, Kubernetes creates a `ResourceClaim` for each Vertex Pod from it, and DRANET attaches a VF to the Pod. DRANET gets the IP for it from `webhook-whereabouts-numanetwork`, which allocates the IP with whereabouts.
+
+The install order reflects a dependency chain: each component relies on the one before it.
+
+| Step | Component | Role | Depends on |
+|------|-----------|------|------------|
+| 3-1-1 | DRANET | Scans node interfaces and publishes them as `ResourceSlice` objects via DRA | The VFs of [2-4](#2-4-sr-iov-vfs) existing on the node |
+| 3-1-2 | DeviceClass | CEL selector that tells Kubernetes which `ResourceSlice` devices are allocatable | DRANET publishing the VFs |
+| 3-2-1 | whereabouts | CNI IPAM plugin that allocates IPs from `ipRange`; writes per-node config that the webhook reads | — |
+| 3-3-1 | cert-manager | Issues TLS certificates for the controller manager's admission webhook | — |
+| 3-3-2 to 3-3-7 | gpu-direct-comm | Controller + mutating webhook + BYODP webhook that ties VF allocation to IP assignment | All of the above |
+
+> 3-2-1 and 3-3-1 do not depend on 3-1 and can be installed in any order relative to it, but must complete before 3-3-2.
+
+#### 3-1. Preparing to attach VFs to Pods
+
+DRANET publishes the VFs of each node as `ResourceSlice` objects, and the DeviceClass tells Kubernetes which of them a Pod can claim.
+
+##### 3-1-1. DRANET installation
 
 DRANET scans each node's network interfaces (including the VFs created above) and publishes them as `ResourceSlice` objects via Kubernetes DRA. Without DRANET, the cluster has no way to allocate VFs to Pods.
 
-Identical to [Local Cluster > 2-2. DRANET installation](#2-2-dranet-installation). The `DynamicResourceAllocation` feature gate is enabled by the ansible playbook's `feature_gates_dra_master` role (see the previous step), so if `kubectl get resourceslice` returns nothing after installing DRANET, check that role's result rather than editing `k3d-config.yaml` — that file only applies to the Local Cluster. After installation, confirm that DRANET detected the SR-IOV VFs:
+Identical to [Local Cluster > 3-1-1. DRANET installation](#3-1-1-dranet-installation). The `DynamicResourceAllocation` feature gate is enabled by the ansible playbook's `feature_gates_dra_master` role (see the previous step), so if `kubectl get resourceslice` returns nothing after installing DRANET, check that role's result rather than editing `k3d-config.yaml` — that file only applies to the Local Cluster. After installation, confirm that DRANET detected the SR-IOV VFs:
 
 ```bash
 kubectl get resourceslice -o yaml | grep -A5 'ifName'
 # Expected: entries for your VF interface names with dra.net/type: sriov (or similar)
 ```
 
-#### 2-3. DeviceClass creation
+##### 3-1-2. DeviceClass creation
 
 A `DeviceClass` defines a CEL selector that filters which DRANET-published `ResourceSlice` devices are eligible for allocation. It must be created **after** DRANET, because the selector references attributes (e.g. `dra.net/sriov`) that only exist once DRANET has published the devices.
 
@@ -930,23 +966,27 @@ kubectl get deviceclass dranet-e2e-baremetal
 # Expected: the DeviceClass with AGE
 ```
 
-#### 2-4. whereabouts installation
+#### 3-2. Preparing to assign IPs to VFs
 
-Identical to [Local Cluster > 2-4. whereabouts installation](#2-4-whereabouts-installation).
+whereabouts is the IPAM that allocates IPs from the `ipRange` of a `NumaNetwork`. The parts that connect it to DRANET need the gpu-direct-comm CRD, so they are installed in 3-3: [3-3-5. webhook-whereabouts-numanetwork](#3-3-5-webhook-whereabouts-numanetwork-build-and-deployment) and [3-3-6. DRANET BYODP webhook integration](#3-3-6-dranet-byodp-webhook-integration).
 
-#### 2-5. cert-manager installation
+##### 3-2-1. whereabouts installation
 
-Identical to [Local Cluster > 2-5. cert-manager installation](#2-5-cert-manager-installation).
+Identical to [Local Cluster > 3-2-1. whereabouts installation](#3-2-1-whereabouts-installation).
 
-#### 2-6. gpu-direct-comm installation
+#### 3-3. Installing gpu-direct-comm
 
-The controller reconciles `NumaNetwork` into `ResourceClaimTemplate` (using the DeviceClass), the mutating webhook injects claims into Pipeline Pods, and `webhook-whereabouts-numanetwork` calls whereabouts to assign IPs — so all upstream components (steps 1–5) must be ready first.
+The controller reconciles `NumaNetwork` into `ResourceClaimTemplate` (using the DeviceClass), the mutating webhook injects claims into Pipeline Pods, and `webhook-whereabouts-numanetwork` calls whereabouts to assign IPs — so the components of 3-1, 3-2 and 3-3-1 must be ready first.
 
-Bare-metal nodes cannot use `k3d image import`, so images must be pushed to a registry every node can pull from. The sub-steps below replace [Local Cluster > 2-6. gpu-direct-comm installation](#2-6-gpu-direct-comm-installation).
+Bare-metal nodes cannot use `k3d image import`, so images must be pushed to a registry every node can pull from. The items below replace [Local Cluster > 3-3. Installing gpu-direct-comm](#3-3-installing-gpu-direct-comm).
 
-##### 2-6-1. gpu-direct-comm CRD installation
+##### 3-3-1. cert-manager installation
 
-Identical to [Local Cluster > 2-6-1. gpu-direct-comm CRD installation](#2-6-1-gpu-direct-comm-crd-installation):
+Identical to [Local Cluster > 3-3-1. cert-manager installation](#3-3-1-cert-manager-installation).
+
+##### 3-3-2. gpu-direct-comm CRD installation
+
+Identical to [Local Cluster > 3-3-2. gpu-direct-comm CRD installation](#3-3-2-gpu-direct-comm-crd-installation):
 
 ```bash
 make install
@@ -954,7 +994,7 @@ kubectl get crd numanetworks.numaflow.numaproj.io
 # Expected: the CRD with CREATED AT timestamp
 ```
 
-##### 2-6-2. Prepare an image registry
+##### 3-3-3. Prepare an image registry
 
 Provision (or reuse) a container registry that both your build host and every cluster node can reach — for example an internal Harbor instance.
 
@@ -967,7 +1007,7 @@ cp config/local.env.mk.template config/local.env.mk
 
 This file is gitignored and loaded by `make` automatically via `-include`. Once configured, you can omit the `IMG=...` argument from `make` commands below.
 
-##### 2-6-3. gpu-direct-comm controller manager deployment
+##### 3-3-4. gpu-direct-comm controller manager deployment
 
 ```bash
 # If config/local.env.mk is configured, IMG= can be omitted
@@ -986,7 +1026,7 @@ kubectl get pods -n gpu-direct-comm-system
 # Expected: gpu-direct-comm-controller-manager-... — Running, READY 1/1
 ```
 
-##### 2-6-4. webhook-whereabouts-numanetwork build and deployment
+##### 3-3-5. webhook-whereabouts-numanetwork build and deployment
 
 Unlike the controller manager, there is no `docker-push`/`deploy` Make target for this image. `config/webhook-whereabouts-numanetwork/kustomization.yaml` is not in git: `make ensure-webhook-nn-kustomization` creates it, and `kustomize edit set image` adds an `images:` transformer to it:
 
@@ -1008,9 +1048,9 @@ kubectl -n kube-system get pods -l app.kubernetes.io/name=webhook-whereabouts-nu
 # Expected: one Pod per node the DaemonSet can schedule onto — all Running, READY 1/1
 ```
 
-##### 2-6-5. DRANET BYODP webhook integration
+##### 3-3-6. DRANET BYODP webhook integration
 
-Identical to [Local Cluster > 2-6-4. DRANET BYODP webhook integration](#2-6-4-dranet-byodp-webhook-integration), with one difference: bare-metal nodes pull images from a registry instead of `k3d image import`. Confirm that the pinned DRANET image is available from a registry your nodes can reach:
+Identical to [Local Cluster > 3-3-5. DRANET BYODP webhook integration](#3-3-5-dranet-byodp-webhook-integration), with one difference: bare-metal nodes pull images from a registry instead of `k3d image import`. Confirm that the pinned DRANET image is available from a registry your nodes can reach:
 
 ```bash
 # If nodes can pull from gcr.io directly:
@@ -1025,11 +1065,11 @@ kubectl -n kube-system rollout status ds/dranet --timeout=90s
 
 If nodes cannot reach `gcr.io`, mirror the image to your private registry first (`docker pull` + `docker tag` + `docker push`) and use the mirrored image reference in the patch above.
 
-> As with the Local Cluster, check whether the official DRANET release now includes BYODP before reusing this pinned tag — see [Local Cluster > 2-6-4](#2-6-4-dranet-byodp-webhook-integration) for rationale and verification steps.
+> As with the Local Cluster, check whether the official DRANET release now includes BYODP before reusing this pinned tag — see [Local Cluster > 3-3-5](#3-3-5-dranet-byodp-webhook-integration) for rationale and verification steps.
 
-##### 2-6-6. CoreDNS etcd backend setup
+##### 3-3-7. CoreDNS etcd backend setup
 
-Same purpose as [Local Cluster > 2-6-5. CoreDNS etcd backend setup](#2-6-5-coredns-etcd-backend-setup) (name resolution for the `vertexdomain.local` zone), but bare-metal (kubeadm) environments differ in two ways:
+Same purpose as [Local Cluster > 3-3-6. CoreDNS etcd backend setup](#3-3-6-coredns-etcd-backend-setup) (name resolution for the `vertexdomain.local` zone), but bare-metal (kubeadm) environments differ in two ways:
 
 1. **Service CIDR**: The fixed ClusterIP (`10.43.200.53`) for the `etcd-coredns` Service targets the k3s default Service CIDR (`10.43.0.0/16`). The bare-metal overlay (`config/coredns-etcd/baremetal/patch-clusterip.yaml`) overrides it for kubeadm environments
 2. **CoreDNS configuration method**: k3s auto-imports the `coredns-custom` ConfigMap into the Corefile; kubeadm's CoreDNS does not support this. Edit the `coredns` ConfigMap's Corefile directly instead
@@ -1082,15 +1122,15 @@ kubectl -n kube-system exec etcd-coredns-0 -- etcdctl endpoint health
 # Expected: 127.0.0.1:2379 is healthy: successfully committed proposal: took = ...
 ```
 
-> As with the Local Cluster, this is a single-instance etcd with `emptyDir` storage — data is lost on Pod restart. See [Local Cluster > 2-6-5](#2-6-5-coredns-etcd-backend-setup) for design rationale.
+> As with the Local Cluster, this is a single-instance etcd with `emptyDir` storage — data is lost on Pod restart. See [Local Cluster > 3-3-6](#3-3-6-coredns-etcd-backend-setup) for design rationale.
 
-### 3. Scripts
+### 4. Scripts
 
-#### 3-1. Setup script (prototype)
+#### 4-1. Setup script (prototype)
 
 > **Prototype.** It has not been run on a real cluster yet. The first time, run it with `--check` to see what it would change.
 
-It runs [2. gpu-direct-comm environment setup](#2-gpu-direct-comm-environment-setup-1) from top to bottom. It changes only what differs from this guide, so on a cluster that is already set up it changes nothing. Run it from the repository root on a development machine where kubectl reaches the cluster and ssh reaches every worker node.
+It runs [2. gpu-direct-comm environment setup](#3-cluster-setup-1) from top to bottom. It changes only what differs from this guide, so on a cluster that is already set up it changes nothing. Run it from the repository root on a development machine where kubectl reaches the cluster and ssh reaches every worker node.
 
 ```bash
 # Show what it would change, change nothing
@@ -1104,26 +1144,26 @@ make setup-baremetal
 |---|---|---|
 | `hack/setup-baremetal.sh` | Development machine | Runs the two scripts below in order. This is what `make setup-baremetal` runs |
 | `hack/setup-node-vf.sh` | Every GPU node (`setup-baremetal.sh` runs it with sudo over `ssh -t` without copying it to the node; sudo asks for the password once per node) | 2-1 |
-| `hack/setup-cluster.sh` | Development machine | 2-2 to 2-6-6 |
+| `hack/setup-cluster.sh` | Development machine | 3-1-1 to 3-3-7 |
 
-- **GPU nodes**: the nodes that publish a GPU (`gpu.nvidia.com`) in their ResourceSlice, the same nodes that [3-2](#3-2-verification-script) checks.
-- **Input**: the only file you write is `config/local.env.mk` (the registry, [2-6-2](#2-6-2-prepare-an-image-registry)).
-- **PF**: it is read from the state of each node: the PF of the `sriov-vf@<PF>.service` enabled in [2-1-7](#2-1-7-make-vf-creation-persistent-across-reboots) if there is one, otherwise the one Mellanox PF whose link is up. If neither gives exactly one PF (for example, both ports have link), it stops. Choose the PF, do 2-1-6 and 2-1-7 for it by hand, then run it again.
-- **Where it stops**: at steps a person must do, such as rebooting after the firmware change in 2-1-5, choosing the PF, or creating `config/local.env.mk` in 2-6-2, it stops with exit code 3. Do that step, then run it again.
+- **GPU nodes**: the nodes that publish a GPU (`gpu.nvidia.com`) in their ResourceSlice, the same nodes that [4-2](#4-2-verification-script) checks.
+- **Input**: the only file you write is `config/local.env.mk` (the registry, [3-3-3](#3-3-3-prepare-an-image-registry)).
+- **PF**: it is read from the state of each node: the PF of the `sriov-vf@<PF>.service` enabled in [2-4-2](#2-4-2-make-vf-creation-persistent-across-reboots) if there is one, otherwise the one Mellanox PF whose link is up. If neither gives exactly one PF (for example, both ports have link), it stops. Choose the PF, do 2-4-1 and 2-4-2 for it by hand, then run it again.
+- **Where it stops**: at steps a person must do, such as rebooting after the firmware change in 2-1-5, choosing the PF, or creating `config/local.env.mk` in 3-3-3, it stops with exit code 3. Do that step, then run it again.
 - **`--check`**: on the nodes, it prints a "would …" line instead of each change. On the cluster, it shows the difference with `kubectl diff` instead of `kubectl apply`, and builds and pushes no image.
-- It does not judge the result: run [3-2. Verification script](#3-2-verification-script) afterwards.
+- It does not judge the result: run [4-2. Verification script](#4-2-verification-script) afterwards.
 - The scripts follow the commands in this guide. When you change a command in this guide, change the script too.
 
-#### 3-2. Verification script
+#### 4-2. Verification script
 
-Run the same checklist as [Local Cluster > 3-1. Verification script](#3-1-verification-script). The environment is auto-detected:
+Run the same checklist as [Local Cluster > 4-1. Verification script](#4-1-verification-script). The environment is auto-detected:
 
 ```bash
 make verify-setup
 # or: ./hack/verify-setup.sh
 ```
 
-On bare-metal, the `kubectl config current-context` check is automatically skipped, and the `[SR-IOV VF]` checks ([2-1-6](#2-1-6-create-vfs), [2-1-7](#2-1-7-make-vf-creation-persistent-across-reboots)) are added. They run `hack/verify-node-vf.sh` over ssh on every node that publishes a GPU in its ResourceSlice. A node that cannot be reached over ssh is reported with ⚠️ and does not fail the check; run `ssh <node> 'bash -s' < hack/verify-node-vf.sh` there instead.
+On bare-metal, the `kubectl config current-context` check is automatically skipped, and the `[SR-IOV VF]` checks ([2-4-1](#2-4-1-create-vfs), [2-4-2](#2-4-2-make-vf-creation-persistent-across-reboots)) are added. They run `hack/verify-node-vf.sh` over ssh on every node that publishes a GPU in its ResourceSlice. A node that cannot be reached over ssh is reported with ⚠️ and does not fail the check; run `ssh <node> 'bash -s' < hack/verify-node-vf.sh` there instead.
 
 Once all checks pass, you can run the full-flow E2E test to verify the entire vertexDomain flow (M1–M6):
 
