@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cluster-side setup: runs docs/setup-guide.md, Bare-metal Cluster, 3-1-1 to
-# 3-3-7 against the bare-metal cluster, in the guide's order. Run 2-1 (the
-# VFs, hack/setup-node-vf.sh) first: DRANET publishes only the VFs that exist
-# when it starts. hack/setup-baremetal.sh (make setup-baremetal) runs both.
+# Cluster-side setup: runs docs/setup-guide.md, Bare-metal Cluster, chapter 3
+# (Cluster setup, 3-1-1 to 3-3-7) against the bare-metal cluster, in the
+# guide's order. Run chapter 2 (the worker nodes, hack/setup-node.sh) first:
+# DRANET publishes only the VFs that exist when it starts.
+# hack/setup-baremetal-env.sh (make setup-baremetal-env) runs both; this one
+# alone: make setup-cluster [setup-cluster-check].
 #
 #   3-1-1    DRANET
 #   3-1-2    DeviceClass dranet-e2e-baremetal
@@ -40,7 +42,7 @@ set -euo pipefail
 #   3-3-7  a Service CIDR other than 10.96.0.0/12: edit patch-clusterip.yaml
 #   3-3-6  nodes that cannot pull from gcr.io: mirror the DRANET image
 #
-# It does not judge the result. Check it with `make verify-setup`.
+# It does not judge the result. Check it with `make verify-baremetal-env`.
 #
 # Run it from the repository root on a machine with kubectl (pointed at the
 # bare-metal cluster), docker, and access to the registry:
@@ -206,4 +208,4 @@ vertexdomain.local:53 {
 fi
 
 if (( CHECK == 1 )); then log "check done; nothing was changed"; exit 0; fi
-log "done. Check with 'make verify-setup'"
+log "done. Check with 'make verify-baremetal-env'"

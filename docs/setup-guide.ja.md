@@ -1378,7 +1378,7 @@ for d in /sys/class/net/${IFACE}/device/virtfn*/infiniband/*; do ibv_devinfo -d 
 # 期待値: VF ごとに 1 行、active_mtu: 4096 (5)
 ```
 
-`make verify-setup`（[4-2. 確認スクリプト](#4-2-確認スクリプト)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-4-1]` の行で判定する。各ノードで `hack/verify-node-vf.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
+`make verify-baremetal-env`（[4-2. 確認スクリプト](#4-2-確認スクリプト)）は、同じことを全ワーカーノードで確かめ、ノードの間で node GUID が重ならないことも、`[2-4-1]` の行で判定する。各ノードで `hack/verify-node.sh` を ssh で流すので、実行する場所から各ワーカーノードに、パスワードなしで ssh できる必要がある。
 
 > **注：MAC を設定してから VF をドライバに結びつける理由**
 > - VF の node GUID（RDMA デバイスの識別子）は、PF の側で VF の MAC を設定したときに、NIC が MAC から作ります（MAC の前半 3 バイトと後半 3 バイトの間に `ff:fe` が入る）。MAC を一度も設定していない VF の GUID は `0` です。
@@ -1469,7 +1469,7 @@ systemctl status sriov-vf@${PF_NAME}.service --no-pager | grep Active
 # 期待値: active (exited)
 ```
 
-`make verify-setup` は、`ExecStart` と `is-enabled` を全ワーカーノードで確かめ、`[2-4-2]` の行で判定する。
+`make verify-baremetal-env` は、`ExecStart` と `is-enabled` を全ワーカーノードで確かめ、`[2-4-2]` の行で判定する。
 
 #### 2-5. 再起動の後にやり直す設定（揮発性設定の一覧）
 
@@ -1713,31 +1713,39 @@ kubectl -n kube-system exec etcd-coredns-0 -- etcdctl endpoint health
 
 #### 4-1. 構築スクリプト（試作）
 
-> **試作**：まだ実機のクラスタで流して確かめていません。初めて流すときは、先に `--check` を付けて、何を変えるかを見てください。
+> **試作**：初めて流すときは，先に `--check` を付けて（`make setup-baremetal-env-check`），何を変えるかを見てください．
 
-[2. gpu-direct-comm 固有のセットアップ](#3-クラスタのセットアップ-1) を、上から順にまとめて実行します。このガイドと違うところだけを直すので、構築済みのクラスタでは何も変えません。kubectl でクラスタを操作でき、各ワーカーノードに ssh できる開発機で、リポジトリのルートから流します。
+[2. ワーカーノードのセットアップ](#2-ワーカーノードのセットアップ-1) と [3. クラスタのセットアップ](#3-クラスタのセットアップ-1) を，上から順にまとめて実行します．このガイドと違うところだけを直すので、構築済みのクラスタでは何も変えません。kubectl でクラスタを操作でき、各ワーカーノードに ssh できる開発機で、リポジトリのルートから流します。
 
 ```bash
 # 何も変えずに、直すところだけを表示する
-make setup-baremetal-check
+make setup-baremetal-env-check
 
 # 直す
-make setup-baremetal
+make setup-baremetal-env
+
+# 2 章（各 GPU ワーカーノード）だけ，または 3 章（クラスタ）だけ
+make setup-node-check     # make setup-node
+make setup-cluster-check  # make setup-cluster
 ```
 
 | スクリプト | 流れる場所 | 担う手順 |
 |---|---|---|
-| `hack/setup-baremetal.sh` | 開発機 | 下の 2 本を順に流す。`make setup-baremetal` の中身 |
-| `hack/setup-node-vf.sh` | 各 GPU ノード（`setup-baremetal.sh` が，ノードにファイルを置かずに `ssh -t` で sudo を付けて流す．sudo のパスワードはノードごとに聞かれる） | 2-1 |
+| `hack/setup-baremetal-env.sh` | 開発機 | 下の 2 本を順に流す．上の `make` のターゲットの中身 |
+| `hack/setup-node.sh` | 各 GPU ノード（`setup-baremetal-env.sh` が，ノードにファイルを置かずに `ssh -t` で sudo を付けて流す．sudo のパスワードはノードごとに聞かれる） | 2-1-1〜2-4-2 |
 | `hack/setup-cluster.sh` | 開発機 | 3-1-1〜3-3-7 |
 
 - **GPU ノード**: ResourceSlice に GPU（`gpu.nvidia.com`）を載せているノード。[4-2](#4-2-確認スクリプト) が確かめるノードと同じ。
-- **入力**: 手で書くのは `config/local.env.mk`（[3-3-3](#3-3-3-イメージ用レジストリの準備) のレジストリ）だけです。
-- **PF**: 各ノードで、ノードの状態から決めます。[2-4-2](#2-4-2-vf-作成の再起動後の永続化) で有効にした `sriov-vf@<PF>.service` があればその PF、なければリンクが up の Mellanox の PF です。どちらでも 1 つに決まらないとき（2 つのポートのリンクが up など）は止まります。使う PF を選んで 2-4-1・2-4-2 を手で行い、もう一度流してください。
-- **止まるところ**: 人が行う手順（2-1-5 のファームウェアの変更の後の再起動、PF を選ぶこと、3-3-3 の `config/local.env.mk` の作成など）では、終了コード 3 で止まります。その手順を済ませてから、もう一度流してください。
-- **`--check`**: ノード側は、変える操作の代わりに「would …」の行を出します。クラスタ側は、`kubectl apply` の代わりに `kubectl diff` で差分を出し、イメージのビルドと push はしません。
+- **入力**: 手で書くのは `config/local.env.mk`（[3-3-3](#3-3-3-イメージ用レジストリの準備) のレジストリ）だけです．DOCA-Host がまだ入っていないノードは，インターネットに出られる必要があります（[2-1-2](#2-1-2-doca-host)）．
+- **飛ばす手順の決め方**: `hack/setup-node.sh` は，`hack/verify-node.sh`（[4-2](#4-2-確認スクリプト) のノードの部分）の判定で節ごとに済んでいるかを決め，通らない節だけを直す．置くファイル（netplan のファイル，VF を作るスクリプト，ユニット，`/etc/modprobe.d/nvidia.conf`）は，コメントの行を除いて比べるので，英語版と日本語版のどちらから写したものでも，変更なしと判定する．
+- **再起動**: コールドリブートが要る手順（2-1-3 のファームウェア，2-2-2 の GRUB，2-3-1 のドライバ，2-3-5）は，まとめて行い，2-4 の前で 1 回だけ止まる．VF は再起動の後に作るためである．ノードを再起動してから，もう一度流す．
+- **ドライバ（2-3-1）**: NVIDIA のドライバが prebuilt なら，DKMS 版に入れ替える．そのノードで GPU を使う Pod は動かなくなるので，`--check` で先に確かめる．
+- **PF**: VF の PF は，各ノードの状態から決めます。[2-4-2](#2-4-2-vf-作成の再起動後の永続化) で有効にした `sriov-vf@<PF>.service` があればその PF、なければリンクが up の Mellanox の PF です。どちらでも 1 つに決まらないとき（2 つのポートのリンクが up など）は止まります。使う PF を選んで 2-4-1・2-4-2 を手で行い、もう一度流してください。
+- **止まるところ**: 人が行う手順（再起動，BIOS（2-2-1 の ACS，2-3-4 の Resizable BAR），PF を選ぶこと，3-3-3 の `config/local.env.mk` の作成など）では，終了コード 3 で止まります．その手順を済ませてから、もう一度流してください。
+- **Ethernet だけ**: 2-1-3 では，すべての Mellanox のカードを Ethernet モード（RoCE）にする．
+- **表示**: 各行の頭に，✅（このガイドの状態になっている．何もしない），📝（変える予定．`--check` のとき），🔧（変えた），🛑（人の作業が要るので止まった）を付ける．`--check` では，📝 の行だけを見ればよい．クラスタ側は，`kubectl apply` の代わりに `kubectl diff` で差分を出し，イメージのビルドと push はしない．
 - 結果は判定しないので、終わったら [4-2. 確認スクリプト](#4-2-確認スクリプト) を流してください。
-- スクリプトはこのガイドのコマンドに合わせてあります。このガイドのコマンドを変えたときは、スクリプトも直してください。
+- スクリプトはこのガイドのコマンドに合わせてあります．このガイドのコマンドを変えたときは，スクリプトと，`hack/verify-node.sh` の期待する値（構築スクリプトもこれを使う）も直してください．
 
 #### 4-2. 確認スクリプト
 
@@ -1746,9 +1754,14 @@ make setup-baremetal
 ```bash
 make verify-setup
 # または: ./hack/verify-setup.sh
+
+# ベアメタルで，root が要るノードの判定（2-1-3 のファームウェア，2-2-1 の ACS）も行う
+make verify-baremetal-env
 ```
 
-ベアメタルでは `kubectl config current-context` のチェックが自動的にスキップされ、`[SR-IOV VF]` のチェック（[2-4-1](#2-4-1-vfの作成)・[2-4-2](#2-4-2-vf-作成の再起動後の永続化)）が加わります。ResourceSlice に GPU を載せているノードごとに、`hack/verify-node-vf.sh` を ssh で流します。ssh できないノードは ⚠️ で示し、失敗にはしません。そのときは、そのノードで `ssh <ノード> 'bash -s' < hack/verify-node-vf.sh` を実行してください。
+ベアメタルでは `kubectl config current-context` のチェックが自動的にスキップされ，前提（1 章）とクラスタ（3 章）の間に，2 章の `[Worker nodes]` のチェック（2-1-1〜2-4-2）が加わります．ResourceSlice に GPU を載せているノードごとに `hack/verify-node.sh` を ssh で流し，結果を節ごとにまとめて示し，VF の node GUID をノードの間で比べます．ssh できないノードは ⚠️ で示し、失敗にはしません。そのときは，そのノードで `bash hack/verify-node.sh` を実行してください．
+
+`make verify-setup` は，ノードのスクリプトをパスワードなしで流し，root が要る 2 つの判定を ⚠️ で示します．`make verify-baremetal-env`（`./hack/verify-setup.sh --env baremetal --sudo`）は，各ノードで root として流すので，その 2 つも判定します．sudo のパスワードはノードごとに聞かれます．ベアメタルの環境を確かめるときは，こちらを使ってください．
 
 すべてのチェックが通ったら、統合 E2E テストで vertexDomain の全フロー（M1〜M6）を検証できます:
 
