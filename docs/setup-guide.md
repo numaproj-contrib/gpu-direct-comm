@@ -6,6 +6,7 @@ This guide explains how to set up the environments used by gpu-direct-comm. Choo
 
 ## Contents
 
+
 - [Local Cluster](#local-cluster)
   - [0. Required tools](#0-required-tools)
   - [1. Prerequisite environment (cluster + Numaflow)](#1-prerequisite-environment-cluster--numaflow)
@@ -34,18 +35,28 @@ This guide explains how to set up the environments used by gpu-direct-comm. Choo
     - [0-1. Hardware prerequisites](#0-1-hardware-prerequisites)
       - [0-1-1. GPU](#0-1-1-gpu)
       - [0-1-2. d-plane NIC](#0-1-2-d-plane-nic)
+      - [0-1-3. GPU and NIC topology](#0-1-3-gpu-and-nic-topology)
     - [0-2. Required tools](#0-2-required-tools)
   - [1. Prerequisite environment (cluster, GPU, DRA, Numaflow)](#1-prerequisite-environment-cluster-gpu-dra-numaflow)
   - [2. Worker node setup](#2-worker-node-setup-1)
     - [2-1. NIC](#2-1-nic)
       - [2-1-1. Verify the RDMA-capable NIC is recognized](#2-1-1-verify-the-rdma-capable-nic-is-recognized)
-      - [2-1-2. Check port mode](#2-1-2-check-port-mode)
-      - [2-1-3. Check link state](#2-1-3-check-link-state)
-      - [2-1-4. Check VF creation status](#2-1-4-check-vf-creation-status)
-      - [2-1-5. Change port mode and enable SR-IOV](#2-1-5-change-port-mode-and-enable-sr-iov)
+      - [2-1-2. DOCA-Host](#2-1-2-doca-host)
+      - [2-1-3. Port mode and SR-IOV in the firmware](#2-1-3-port-mode-and-sr-iov-in-the-firmware)
+      - [2-1-4. Keep the link up after boot](#2-1-4-keep-the-link-up-after-boot)
+    - [2-2. PCIe](#2-2-pcie)
+      - [2-2-1. ACS (Access Control Services)](#2-2-1-acs-access-control-services)
+      - [2-2-2. IOMMU](#2-2-2-iommu)
+    - [2-3. GPU kernel layer](#2-3-gpu-kernel-layer)
+      - [2-3-1. nvidia-peermem and the DKMS driver](#2-3-1-nvidia-peermem-and-the-dkms-driver)
+      - [2-3-2. dmabuf prerequisites](#2-3-2-dmabuf-prerequisites)
+      - [2-3-3. Persistence and post-installation actions](#2-3-3-persistence-and-post-installation-actions)
+      - [2-3-4. GPU BAR1 size](#2-3-4-gpu-bar1-size)
+      - [2-3-5. Running without root privileges](#2-3-5-running-without-root-privileges)
     - [2-4. SR-IOV VFs](#2-4-sr-iov-vfs)
       - [2-4-1. Create VFs](#2-4-1-create-vfs)
       - [2-4-2. Make VF creation persistent across reboots](#2-4-2-make-vf-creation-persistent-across-reboots)
+    - [2-5. Settings to redo after a reboot](#2-5-settings-to-redo-after-a-reboot)
   - [3. Cluster setup](#3-cluster-setup-1)
     - [3-1. Preparing to attach VFs to Pods](#3-1-preparing-to-attach-vfs-to-pods)
       - [3-1-1. DRANET installation](#3-1-1-dranet-installation-1)
@@ -497,6 +508,7 @@ Each worker node must have the following hardware installed.
 ##### 0-1-1. GPU
 
 - NVIDIA GPU (DRA driver compatible — set up via the `dra-driver-nvidia-gpu` role in `numaflow-dra-ansible`)
+- CUDA 12.2 or later (the condition for `st.mmio`, the PTX instruction with which the GPU rings the NIC doorbell in GDAKI; any GPU architecture works. Only the BlueFlame path needs Hopper or later, and older GPUs fall back to the normal doorbell automatically)
 
 ##### 0-1-2. d-plane NIC
 
@@ -512,10 +524,70 @@ Each worker node must have a NIC connected to the data plane (d-plane) that sati
 
 | Vendor | NIC | Driver | RDMA protocol | Notes |
 |--------|-----|--------|---------------|-------|
-| NVIDIA/Mellanox | ConnectX-6 or later | `mlx5_core` (OFED) | RoCE v2 (Ethernet) / Native IB RDMA (InfiniBand) | Verified for GPUDirect RDMA. VPI cards may require port mode switching (see [2-1-2. Check port mode](#2-1-2-check-port-mode)) |
+| NVIDIA/Mellanox | ConnectX-6 or later | `mlx5_core` (OFED) | RoCE v2 (Ethernet) / Native IB RDMA (InfiniBand) | Verified for GPUDirect RDMA. VPI cards may require port mode switching (see [2-1-3. Port mode and SR-IOV in the firmware](#2-1-3-port-mode-and-sr-iov-in-the-firmware)) |
 | Intel | E810 | `ice` + `irdma` | RoCE v2 | Limited GPUDirect RDMA support |
 
-> Port mode must match the switch type (Ethernet switch → Ethernet mode / RoCE v2, InfiniBand switch → InfiniBand mode / Native IB RDMA). See [2-1-2. Check port mode](#2-1-2-check-port-mode) for details.
+> **Note (NIC generation for GDAKI)**: GDAKI (the GPU drives the NIC directly to send and receive) was confirmed to work with a plain ConnectX-6 (MT4123 / fw 20.x) and an NVIDIA L4. NVIDIA's documentation says "NVIDIA **recommends** using ConnectX-6 Dx or later adapters" (a **recommendation**), not "requires". Some secondary sources say that ConnectX-6 Dx or later with firmware 22.36.1010 or later is **required**, but in the primary sources that firmware requirement is for using ConnectX in Ethernet mode, not a requirement of GDAKI over RDMA.
+
+> Port mode must match the switch type (Ethernet switch → Ethernet mode / RoCE v2, InfiniBand switch → InfiniBand mode / Native IB RDMA). See [2-1-3. Port mode and SR-IOV in the firmware](#2-1-3-port-mode-and-sr-iov-in-the-firmware) for details.
+
+##### 0-1-3. GPU and NIC topology
+
+The GPU and the NIC must be connected over PCIe. The best topology is PIX (under the same PCIe switch) or PXB (under the same PCIe bridge).
+
+**For GDAKI (the GPU drives the NIC directly to send and receive), this check is a prerequisite.** When the GPU rings the NIC's doorbell, it performs a **PCIe P2P MMIO write** from the GPU to the NIC (the **opposite direction** of GPUDirect RDMA, where the NIC reads and writes GPU memory). If the two are placed across `PHB`/`NODE`/`SYS`, some platforms do not deliver this write. And a doorbell is a **posted write (a write that does not wait for a completion)**, so no error is reported when it is lost.
+
+> Source: [GPUNetIO Installation and Setup (3.4.0)](https://networking-docs.nvidia.com/doca/archive/3-4-0/gpunetio-installation-and-setup) — "System Requirements" / "Hardware Topology Verification"
+
+```bash
+nvidia-smi topo -m
+```
+
+The output has two parts:
+
+1. **Topology matrix**: the connection between the GPU and each NIC (`PIX`/`PXB`/`NODE`/`SYS`)
+2. **NIC Legend**: the NIC labels in the matrix (`NIC0`, `NIC1`, ...) and their IB device names (`mlx5_X`)
+
+`mlx5_X` is the **device name in the RDMA subsystem** (the IB device name), registered under `/sys/class/infiniband/`. It is a different namespace from the OS network interface name (`ens17f0np0`, etc.).
+
+- `mlx5` = the driver name (`mlx5_core` for ConnectX-5 and later)
+- `_0`, `_1`, ... = indexes the driver assigns in detection order
+
+Each physical NIC port has both names:
+
+- **OS interface name** (`ens17f0np0`) → used for IP traffic (`ip addr`, `ping`, etc.)
+- **IB device name** (`mlx5_0`) → used for RDMA operations (`ibv_post_send`, etc.)
+
+Even in Ethernet mode (RoCE), RDMA goes through the InfiniBand subsystem, so RDMA applications take the IB device name.
+
+```
+NIC Legend:
+  NIC0: mlx5_0
+  NIC1: mlx5_1
+  NIC2: mlx5_2
+  ...
+```
+
+The NIC Legend gives only the IB device names; it does not show the PCIe address, PF or VF, or the OS interface name. Find them with:
+
+```bash
+# PCIe address, OS interface name, and PF/VF for each IB device
+for ib in /sys/class/infiniband/mlx5_*; do
+  dev=$(basename "$ib")
+  net=$(ls "$ib/device/net/" 2>/dev/null | head -1)
+  bdf=$(basename "$(readlink "$ib/device")")
+  type=$(lspci -s "$bdf" 2>/dev/null | grep -q "Virtual Function" && echo "VF" || echo "PF")
+  echo "$dev -> $net (PCIe: $bdf, $type)"
+done
+# Example output:
+#   mlx5_0 -> ens17f0np0 (PCIe: 0000:17:00.0, PF)
+#   mlx5_2 -> ens17f0v0  (PCIe: 0000:17:00.2, VF)
+
+# Port state and link type of each IB device
+ibstat
+```
+
+Expected: `PIX` or `PXB` between the GPU and the ConnectX NIC. `NODE` or `SYS` also work, but with lower performance. `ibstat` is available after DOCA-Host is installed in 2-1-2.
 
 #### 0-2. Required tools
 
@@ -591,6 +663,7 @@ Do this chapter on every GPU worker node. It prepares the NIC, the PCIe path bet
 
 #### 2-1. NIC
 
+Install the NIC driver and firmware, and prepare the link of the ports you use. The DKMS driver of 2-3-1 is built with the RDMA symbols of DOCA-Host (MLNX_OFED), which is installed here, so do 2-1 before 2-3.
 
 ##### 2-1-1. Verify the RDMA-capable NIC is recognized
 
@@ -605,34 +678,146 @@ lspci | grep -i mellanox
 
 If no output appears, the NIC may not be physically seated or the driver is not loaded.
 
-##### 2-1-2. Check port mode
+##### 2-1-2. DOCA-Host
 
-ConnectX VPI cards ship with ports defaulting to **InfiniBand mode**. The required mode depends on the switch the NIC is connected to:
+Installs the DOCA SDK (`doca-all`), the MLNX_OFED driver, and the ConnectX firmware. This is the base layer for every DOCA application, including GPUNetIO. It also provides `mlxconfig`, used in 2-1-3.
+
+> Source: [DOCA-Host Installation and Upgrade (3.4.0)](https://networking-docs.nvidia.com/doca/archive/3-4-0/doca-host-installation-and-upgrade)
+
+```bash
+dpkg -l | grep doca-all
+```
+
+Expected: `doca-all` is installed. If it is, skip the rest of this item.
+
+**Remove an existing version** (before a new install or an upgrade, clean up the existing DOCA/OFED packages; skip this on a clean system):
+
+```bash
+for f in $( dpkg --list | grep -E 'doca|flexio|dpa-gdbserver|dpa-stats|dpa-resource-mgmt|dpaeumgmt|dpdk-community' | awk '{print $2}' ); do
+  echo "$f"
+  sudo apt remove --purge "$f" -y
+done
+sudo /usr/sbin/ofed_uninstall.sh --force
+sudo apt-get autoremove
+```
+
+**Install** (register NVIDIA's online apt repository and install from it; the repository location is given by the DOCA version (3.4.0), the OS, and the architecture, so there is no file to prepare by hand; the node needs internet access):
+
+```bash
+# Repository location (e.g. .../3.4.0/ubuntu24.04/x86_64)
+REPO="https://linux.mellanox.com/public/repo/doca/3.4.0/$(. /etc/os-release; echo "${ID}${VERSION_ID}")/$(uname -m)"
+
+# Put the repository signing key, and check that it is NVIDIA DOCA Host's key
+sudo install -d -m 755 /etc/apt/keyrings
+curl -fsSL "${REPO}/doca_keyring.gpg" | sudo tee /etc/apt/keyrings/doca.gpg >/dev/null
+gpg --show-keys /etc/apt/keyrings/doca.gpg
+# Expected: 70454E6BF5D9C2D3B78709E8DC726C5E41B9CC50 (NVIDIA DOCA Host)
+
+# Repository definition (apt checks signatures with this key)
+echo "deb [signed-by=/etc/apt/keyrings/doca.gpg] ${REPO}/ ./" | sudo tee /etc/apt/sources.list.d/doca.list
+sudo apt-get update
+
+# Install the DOCA SDK
+sudo apt install -y doca-all
+
+# Update the firmware
+sudo apt install -y mlnx-fw-updater
+
+# Restart the driver
+sudo /etc/init.d/openibd restart
+sudo mst restart
+```
+
+Check again:
+
+```bash
+dpkg -l | grep doca-all && echo "OK" || echo "FAIL"
+```
+
+> **Difference from NVIDIA's guide**: the source guide downloads a repository definition file (`.deb`) for each OS from [NVIDIA DOCA Downloads](https://developer.nvidia.com/doca-downloads) and installs it with `dpkg -i`. This guide registers the online repository of the same version (`https://linux.mellanox.com/public/repo/doca/3.4.0/`) directly, so there is no file to prepare by hand and the setup script ([4-1](#4-1-setup-script-prototype)) can run the same steps. On 2026-12-02, `doca-all` (3.4.0-085000) and `mlnx-fw-updater` were confirmed for `x86_64` of `ubuntu22.04` and `ubuntu24.04`, with `InRelease` signed by the key above. The key is the same as `https://linux.mellanox.com/public/repo/doca/public_keys/nvidia-doca-debian-gpg-public-key.gpg`.
+>
+> On a node that was installed from the `.deb` before, the repository definition the `.deb` left behind registers the same repository twice. The `.deb` package name contains `doca`, so "Remove an existing version" above is expected to remove it, but this is not confirmed yet (to confirm, run `dpkg -S /etc/apt/sources.list.d/` on such a node).
+
+##### 2-1-3. Port mode and SR-IOV in the firmware
+
+ConnectX VPI cards ship with ports defaulting to **InfiniBand mode**. The required mode depends on the switch the NIC is connected to; with the wrong link type, RDMA connections cannot be established. Also enable SR-IOV in the firmware so that VFs can be created. Both are NIC firmware (NVRAM) settings that take effect only after a cold reboot, so set them together with a single `mlxconfig`.
 
 | Connected switch type | Required port mode | RDMA protocol |
 |-----------------------|-------------------|---------------|
 | InfiniBand switch     | InfiniBand (default) | Native IB RDMA |
 | Ethernet switch       | Ethernet          | RoCE v2 |
 
-```bash
-# Install mstflint if not already present (provides mstconfig)
-sudo apt install -y mstflint
+> Source: [GPUNetIO Installation and Setup (3.4.0)](https://networking-docs.nvidia.com/doca/archive/3-4-0/gpunetio-installation-and-setup) — "NIC Configuration"
 
-# Check the port mode of each physical link
-PCI_ADDR=$(lspci | grep -i mellanox | head -1 | awk '{print $1}')
-sudo mstconfig -d 0000:${PCI_ADDR} query | grep LINK_TYPE
-# Output example:
-#   LINK_TYPE_P1                        IB(1)
-#   LINK_TYPE_P2                        IB(1)
+`mlxconfig` addresses the NIC by its MST (Mellanox Software Tools) device name. `mst status -v` lists the MST devices, and its `Net` column maps them to OS interface names. A dual-port NIC shows two. The firmware settings are per card, so use the MST device of port 1:
+
+```bash
+sudo mst start
+sudo mst status -v
+# Example output:
+#   /dev/mst/mt4123_pciconf0      ← port 1
+#   /dev/mst/mt4123_pciconf0.1    ← port 2
 ```
 
-Verify the port mode matches your expectation. If it does not, it will be changed later.
+Check the current settings:
 
-##### 2-1-3. Check link state
+```bash
+sudo mlxconfig -d <MST_device> query | grep -E "LINK_TYPE|KEEP_ETH_LINK_UP|KEEP_IB_LINK_UP|SRIOV_EN|NUM_OF_VFS"
+```
 
-**Identify which physical port has a cable connected.** Dual-port cards have two independent PFs — only the port with link will be used for VF creation.
+Main settings:
 
-The verification method differs depending on the port mode confirmed in the previous step.
+| Parameter | Meaning | Value |
+|---|---|---|
+| `LINK_TYPE_P1` / `P2` | Physical link type of port 1/2 | `1` = InfiniBand, `2` = Ethernet |
+| `KEEP_ETH_LINK_UP_P1` / `P2` | Keep the Ethernet link up | `0` = off, `1` = on |
+| `KEEP_IB_LINK_UP_P1` / `P2` | Keep the InfiniBand link up | `0` = off, `1` = on |
+| `SRIOV_EN` | Use SR-IOV | `1` = on |
+| `NUM_OF_VFS` | Maximum number of VFs | `8` (more than enough for E2E testing) |
+
+`LINK_TYPE` sets the kind of link, and `KEEP_*_LINK_UP` keeps the link of the transport in use up. Set the other one to `0`.
+
+For Ethernet mode:
+
+```bash
+sudo mlxconfig -d <MST_device> --yes set \
+  LINK_TYPE_P1=2 LINK_TYPE_P2=2 \
+  KEEP_ETH_LINK_UP_P1=1 KEEP_ETH_LINK_UP_P2=1 \
+  KEEP_IB_LINK_UP_P1=0 KEEP_IB_LINK_UP_P2=0 \
+  SRIOV_EN=1 NUM_OF_VFS=8
+```
+
+For InfiniBand mode:
+
+```bash
+sudo mlxconfig -d <MST_device> --yes set \
+  LINK_TYPE_P1=1 LINK_TYPE_P2=1 \
+  KEEP_ETH_LINK_UP_P1=0 KEEP_ETH_LINK_UP_P2=0 \
+  KEEP_IB_LINK_UP_P1=1 KEEP_IB_LINK_UP_P2=1 \
+  SRIOV_EN=1 NUM_OF_VFS=8
+```
+
+Either change needs a cold reboot (a full power cycle):
+
+```bash
+sudo ipmitool power cycle
+```
+
+> **Note**: 2-2 and 2-3 also have steps that need a reboot. You can do them first and reboot only once.
+
+After the reboot, verify:
+
+```bash
+lspci | grep -i mellanox
+# Expected: "Ethernet controller" (if you set Ethernet mode)
+
+cat /sys/class/net/<PF>/device/sriov_totalvfs
+# Expected: 8 (the NUM_OF_VFS value). If the file does not exist, SR-IOV is not enabled in the firmware
+```
+
+##### 2-1-4. Keep the link up after boot
+
+**Identify which physical port has a cable connected.** Dual-port cards have two independent PFs — the port with link is used for VF creation in 2-4.
 
 | Port mode  | Typical interface name | Where to look |
 |------------|----------------------|---------------|
@@ -640,69 +825,430 @@ The verification method differs depending on the port mode confirmed in the prev
 | InfiniBand | `ib0`, `ib1` (IPoIB) | `/sys/class/net/` |
 | InfiniBand (RDMA device) | `mlx5_0`, `mlx5_1` | `/sys/class/infiniband/` |
 
-For **Ethernet mode** (already showing "Ethernet controller" in `lspci`), check link state via sysfs:
+Tell which port is cabled from the port state in `ibstat`:
 
 ```bash
-for PCI_ADDR in $(lspci | grep -i mellanox | awk '{print $1}'); do
-  IFACE=$(ls -l /sys/class/net/ | grep "${PCI_ADDR}" | awk '{print $9}')
-  echo "${IFACE}: $(cat /sys/class/net/${IFACE}/operstate)"
+ibstat
+```
+
+```
+CA 'mlx5_0'
+    ...
+    Port 1:
+        State: Active              ← cable connected, link up
+        Physical state: LinkUp
+CA 'mlx5_1'
+    ...
+    Port 1:
+        State: Down                ← no cable
+        Physical state: Disabled
+```
+
+- **`State: Active` + `Physical state: LinkUp`** → cabled, link up
+- **`State: Down` + `Physical state: Polling`** → no cable (`ip link` shows `UP` + `NO-CARRIER`)
+- **`State: Down` + `Physical state: Disabled`** → the netdev is administratively down (no `UP` flag in `ip -br link show`, i.e. `ip link set up` has not been run), or `LINK_TYPE`/`KEEP_ETH_LINK_UP` do not match. Fix the first with netplan below, and the second in [2-1-3](#2-1-3-port-mode-and-sr-iov-in-the-firmware)
+
+> **Note**: With RoCE (`link_layer=Ethernet`), the `State` of the IB port follows the state of the corresponding OS netdev. If the netdev is administratively down (only `<BROADCAST,MULTICAST>`, no `UP` flag), the port is `State: Down` / `Physical state: Disabled` whether or not a cable is connected. This is a different state from `<NO-CARRIER,...,UP>` (administratively up, but no cable).
+
+Note the interface name of the port with link — it is used for VF creation in 2-4.
+
+Even with `LINK_TYPE` set to Ethernet, a RoCE port stays `State: Down` while its netdev is administratively down (see the note above). The following brings it up, but only until the next reboot:
+
+```bash
+sudo ip link set <iface> up
+```
+
+Make it persistent with netplan. First check the current renderer:
+
+```bash
+systemctl is-active systemd-networkd NetworkManager
+```
+
+Expected
+```
+active   # systemd-network
+inactive # NetworkManager
+```
+
+The rest assumes that **systemd-networkd is active** (and NetworkManager is inactive). The `/etc/netplan/50-cloud-init.yaml` generated by cloud-init pins interface names by MAC, but **if it does not list the MAC of the current ConnectX PF (for example, it lists the MAC of another NIC), nothing brings the port up at boot and it stays Down**. A file managed by cloud-init can be overwritten when it is regenerated, so create a **separate file** that comes later in order (a larger number).
+
+Find the MAC of each PF (to tell PFs from VFs, see [0-1-3](#0-1-3-gpu-and-nic-topology); VFs are created dynamically by SR-IOV and their MAC changes at every boot, so they are not made persistent here):
+
+```bash
+for ib in /sys/class/infiniband/mlx5_*; do
+  d=$(basename "$ib"); net=$(ls "$ib/device/net/" 2>/dev/null | head -1)
+  echo "$d -> $net mac=$(cat /sys/class/net/$net/address 2>/dev/null)"
 done
-# Output example:
-#   enp101s0f0np0: up
-#   enp101s0f1np1: down
 ```
 
-For **InfiniBand mode**, check via the RDMA device:
+Create `99-roce-linkup.yaml` (it assigns no IP; DRANET/whereabouts assign the IPs of the VFs, and the PF gets none):
+
+> **Note**: List the PFs without a cable too. With `optional: true`, boot does not wait for their link, and a PF without a cable is only brought up (`ip link` shows `NO-CARRIER`). The setup script ([4-1](#4-1-setup-script-prototype)) writes every PF on the node (not the VFs), in name order, as `roce-pf0`, `roce-pf1`.
 
 ```bash
-for PCI_ADDR in $(ls /sys/class/infiniband/); do
-  STATE=$(cat /sys/class/infiniband/${PCI_ADDR}/ports/1/state)
-  echo "${PCI_ADDR}: ${STATE}"
+cat <<'EOF' | sudo tee /etc/netplan/99-roce-linkup.yaml
+network:
+  version: 2
+  ethernets:
+    roce-pf0:
+      match:
+        macaddress: "<MAC of PF0>"
+      set-name: "<interface name of PF0 (e.g. enp4s0f0np0)>"
+      optional: true
+    roce-pf1:
+      match:
+        macaddress: "<MAC of PF1>"
+      set-name: "<interface name of PF1 (e.g. enp4s0f1np1)>"
+      optional: true
+EOF
+sudo chmod 600 /etc/netplan/99-roce-linkup.yaml
+sudo netplan apply
+```
+
+> **Note**: `netplan apply` may print a warning such as `Cannot find unique matching interface for <name>`. It is about a port that `50-cloud-init.yaml` lists with the MAC and name of a NIC that no longer exists; it is unrelated to `99-roce-linkup.yaml`, and netplan applies the configuration anyway. Do not edit `50-cloud-init.yaml`, since cloud-init may regenerate it.
+
+Under the systemd-networkd renderer, netplan brings the link up even for an interface without `addresses`/`dhcp`, because of the default ActivationPolicy.
+
+Verify:
+
+```bash
+for ib in /sys/class/infiniband/mlx5_*; do
+  d=$(basename "$ib"); net=$(ls "$ib/device/net/" 2>/dev/null | head -1)
+  echo "$d -> $net state=$(cat "$ib/ports/1/state") phys=$(cat "$ib/ports/1/phys_state")"
 done
-# Output example:
-#   mlx5_0: 4: ACTIVE     ← cable connected
-#   mlx5_1: 1: DOWN       ← no cable
 ```
 
-Note the interface name of the port with link — it will be used in VF status check and VF creation later.
+Expected: a cabled PF shows `state=4: ACTIVE` / `phys=5: LinkUp`. A PF without a cable shows `phys=2: Polling` (`NO-CARRIER` in `ip link`), which means it is no longer administratively down. If the same state holds after a reboot, the setting is persistent.
 
-##### 2-1-4. Check VF creation status
+#### 2-2. PCIe
+
+Let the GPU and the NIC communicate directly (P2P) over the PCIe path between them.
+
+##### 2-2-1. ACS (Access Control Services)
+
+When a PCIe switch has ACS enabled, P2P (peer-to-peer) traffic between the GPU and the NIC is redirected through the root complex, which increases latency and lowers bandwidth.
+
+**For GDAKI (the GPU drives the NIC directly to send and receive), this is worse than a slowdown.** A doorbell (MMIO write) from the GPU to the NIC that is redirected upstream is **silently dropped** if the IOMMU has no entry for that address. A doorbell is a posted write, so no error is reported either, and the result can be a silent failure: the connection is established, but no data flows. Treat ACS being disabled as a **hard requirement** when you use GDAKI.
+
+Check that ACS is disabled on the PCIe path between the GPU and the NIC.
+
+> Source: [GPUNetIO Installation and Setup (3.4.0)](https://networking-docs.nvidia.com/doca/archive/3-4-0/gpunetio-installation-and-setup) — "PCIe Configuration"
 
 ```bash
-IFACE="<your-pf-name>"   # e.g. enp4s0f0np0 (Ethernet) or ib0 (InfiniBand)
-
-# Verify SR-IOV is enabled in firmware
-cat /sys/class/net/${IFACE}/device/sriov_totalvfs
-# Expected: 8 (the NUM_OF_VFS value set in step 2-1-5)
+sudo lspci -tvvv | grep -i mellanox -C 5
 ```
 
-If `sriov_totalvfs` does not exist, SR-IOV is not enabled at the firmware level. Enable it in the next step.
+The output is a tree that shows under which bridges the GPU and the NIC sit. Find the PCIe addresses of the GPU and the NIC identified in [0-1-3](#0-1-3-gpu-and-nic-topology) in the tree, and identify the bridges between them.
 
-##### 2-1-5. Change port mode and enable SR-IOV
+Example output:
 
-**Apply firmware settings.** Port mode change and SR-IOV enablement are both firmware-level settings that require a reboot, so apply them together.
+```
++-08.0-[68-6b]----00.0-[69-6b]--+-00.0-[6a]--+-00.0  ConnectX-6 (PF port1)
+                                 |            +-00.1  ConnectX-6 (PF port2)
+                                 |            +-00.2  ConnectX-6 (VF)
+                                 |            \-00.3  ConnectX-6 (VF)
+                                 \-10.0-[6b]----00.0  NVIDIA L4
+```
 
-Apply with a single `mstconfig` command against the address of the port with link. Run one of the following:
+Read the bridges on the P2P path from the tree:
+
+```
+NIC (6a:00.0) → 69:00.0 (downstream port on the NIC side)
+                    ↕ inside the switch
+GPU (6b:00.0) → 69:10.0 (downstream port on the GPU side)
+                    ↑
+              68:00.0 (upstream port = common parent)
+```
+
+There are **three** bridges to check on this path. Their addresses differ from node to node, so read them from the tree on each node:
 
 ```bash
-# head -1 or -2
-PCI_ADDR=$(lspci | grep -i mellanox | head -1 | awk '{print $1}')
+for dev in 68:00.0 69:00.0 69:10.0; do
+  echo -n "$dev: "
+  sudo lspci -s "$dev" -vvv 2>/dev/null | grep "ACSCtl:" || echo "no ACS capability"
+done
+```
 
-# Change port mode
-# Set ETH for Ethernet or IB for InfiniBand depending on your lspci output
-sudo mstconfig -d 0000:${PCI_ADDR} set  LINK_TYPE_P1=ETH LINK_TYPE_P2=ETH
+How to read the result:
+- **No `ACSCtl` line** → the bridge has no ACS capability (fine)
+- **`ACSCtl: SrcValid- TransBlk- ...` (all `-`)** → ACS is disabled (fine)
+- **`ACSCtl: SrcValid+ TransBlk+ ...` (some `+`)** → ACS is enabled (P2P traffic is redirected)
 
-# Enable SR-IOV
-# If SR-IOV was not enabled in step 2-1-4, run this instead
-# Enable SR-IOV and set the maximum number of VFs (8 is more than enough for E2E testing)
-sudo mstconfig -d 0000:${PCI_ADDR} set SRIOV_EN=1 NUM_OF_VFS=8 LINK_TYPE_P1=ETH LINK_TYPE_P2=ETH
+If ACS is enabled, disabling it in the BIOS is recommended (done by hand: BIOS settings). To disable it with a command (reverted by a reboot):
 
-# A reboot is required for firmware changes to take effect
+```bash
+sudo setpci -s <address of the bridge with ACS enabled> ECAP_ACS+0x6.w=0000
+```
+
+##### 2-2-2. IOMMU
+
+The IOMMU can cause packet reception problems.
+
+**Do not judge from `/proc/cmdline` alone.**
+
+- `/proc/cmdline` only shows **what GRUB asked** the kernel to do at boot (the request).
+- `/sys/class/iommu` shows **whether the kernel actually runs with the IOMMU enabled** (the result).
+
+The two do not always agree. Without an `iommu=` parameter on the kernel command line, the kernel decides by itself, and one of its inputs is the VT-d (Intel) / AMD-Vi (AMD) setting in the BIOS/firmware. On platforms where that is enabled, **the IOMMU can be active even though the command line says nothing**. So "nothing in the request (cmdline)" does not mean "disabled": look at the result (`/sys/class/iommu`) directly (the verification script ([4-2](#4-2-verification-script)) checks both in the same way).
+
+```bash
+cat /proc/cmdline | tr " " "\n" | grep -i iommu   # boot options GRUB passed (the request)
+ls -A /sys/class/iommu                             # whether the IOMMU is actually active (the result)
+```
+
+Expected: `cat /proc/cmdline` contains `iommu=off` or `intel_iommu=off`, **and** `ls -A /sys/class/iommu` is empty (prints nothing). If `/sys/class/iommu` is not empty (prints something), treat the IOMMU as enabled (enabled in the BIOS), even if the command line has no parameter.
+
+If it is enabled:
+
+```bash
+sudo vim /etc/default/grub
+# Add to GRUB_CMDLINE_LINUX_DEFAULT: iommu=off intel_iommu=off
+sudo update-grub
 sudo reboot
 ```
 
-After reboot, verify:
-- `lspci | grep -i mellanox` should show **"Ethernet controller"** (if you switched mode)
+To revert (re-enable the IOMMU):
+
+```bash
+sudo vim /etc/default/grub
+# Remove iommu=off intel_iommu=off from GRUB_CMDLINE_LINUX_DEFAULT
+sudo update-grub
+sudo reboot
+```
+
+> **Troubleshooting: edited `/etc/default/grub` and rebooted, but nothing changed**
+> Editing `/etc/default/grub` alone has no effect. The boot loader reads `/boot/grub/grub.cfg`, which `update-grub` (`grub-mkconfig`) generates; **if you skip this step and reboot, the node keeps booting with the old kernel command line no matter how many times you reboot**.
+>
+> To isolate the problem:
+> ```bash
+> grep GRUB_CMDLINE /etc/default/grub   # is the edit still there
+> grep -i iommu /boot/grub/grub.cfg     # did update-grub apply it
+> ```
+> If the edit is in `/etc/default/grub` but not in `grub.cfg`, run `sudo update-grub` and **reboot again**. On UEFI systems there can be another grub.cfg besides `/boot/grub/grub.cfg` (e.g. `/boot/efi/EFI/<distro>/grub.cfg`) that is the one actually read, so list them all with `sudo find /boot -iname "grub.cfg"`.
+
+#### 2-3. GPU kernel layer
+
+Prepare the GPU driver so that GPU memory can be registered with the NIC.
+
+> Source: [GPUNetIO Installation and Setup (3.4.0)](https://networking-docs.nvidia.com/doca/archive/3-4-0/gpunetio-installation-and-setup) — "GPU Configuration"
+
+DOCA supports two ways to register GPU memory with the NIC: `dmabuf` (default, recommended) and `nvidia-peermem` (legacy fallback).
+
+The NVIDIA driver (KMD) is part of the host kernel, and Pods share it.
+
+##### 2-3-1. nvidia-peermem and the DKMS driver
+
+`nvidia-peermem` is the fallback used where dmabuf is not available (or turns out not to be supported). When you use GPUNetIO (RDMA/dmabuf), **which kind of driver is installed** is critical. It was the root cause of an actual problem (`nvidia-peermem` failing to load with `Invalid argument`), so the background is explained here for newcomers.
+
+> **Note**: In [chapter 1](#1-prerequisite-environment-cluster-gpu-dra-numaflow), numaflow-dra-ansible installs the driver with `ubuntu-drivers install --recommended` (`roles/nvidia_driver/tasks/main.yml`). Whether this gives a prebuilt or a DKMS driver is not confirmed yet. Once it is confirmed, and if it is prebuilt, ansible is to be changed to install the DKMS driver. Until then, this item switches it to the DKMS driver.
+
+**Background: the two ways the NVIDIA driver is distributed**
+
+The NVIDIA GPU driver includes kernel modules (`.ko` files) that are loaded into the Linux kernel. On Ubuntu, these kernel modules are built in one of two ways.
+
+| Kind | Package example | When and where it is built | Analogy |
+|---|---|---|---|
+| **prebuilt** | `nvidia-driver-580-open` | `.ko` files compiled in advance on NVIDIA's/Canonical's build servers | A product finished in the factory and shipped |
+| **DKMS (Dynamic Kernel Module Support, local build)** | `nvidia-dkms-580-open` | Compiled from source **on your machine** at install time (and at kernel updates) | Parts assembled on site |
+
+For ordinary use (display or machine learning only), the two behave about the same. The difference shows up **when you use RDMA (`nvidia-peermem`)**.
+
+**Why RDMA does not work with the prebuilt driver**
+
+The `nvidia-peermem` kernel module is the bridge that exposes GPU memory directly to the NIC (ConnectX, etc.). It works by calling a function (`ib_register_peer_memory_client`) of Mellanox's RDMA subsystem (`ib_core`, `mlx5_ib`, provided by MLNX_OFED (Open Fabrics Enterprise Distribution) / DOCA-OFED).
+
+The key point is that the `nvidia-peermem` source **checks whether that function exists at build time, and only then includes the code that uses it**.
+
+- **DKMS**: if MLNX_OFED / DOCA-OFED is installed first, DKMS finds the function when it builds locally, and compiles the RDMA code in
+- **prebuilt**: NVIDIA's/Canonical's build servers do not have MLNX_OFED, so the function is treated as missing and the RDMA code is **not included at all**. The resulting `nvidia-peermem.ko` is an empty implementation that always fails
+
+So installing MLNX_OFED afterwards **changes nothing, because the prebuilt `.ko` is not rebuilt**. This is why `nvidia-peermem` fails with `modprobe: ERROR: could not insert 'nvidia_peermem': Invalid argument` even though MLNX_OFED and DOCA-Host were installed correctly. And since the RDMA code does not exist, the failure leaves no clue in the kernel log (`dmesg`) either.
+
+> Source: [CUDA GPUDirect RDMA (Section 4.7, "Using nvidia-peermem")](https://docs.nvidia.com/cuda/gpudirect-rdma/) — "If the NVIDIA GPU driver is installed before MLNX_OFED, the GPU driver must be uninstalled and installed again to make sure `nvidia-peermem` is compiled with the RDMA APIs that are provided by MLNX_OFED." The official documentation also says that the GPU driver must be installed (or reinstalled) after MLNX_OFED.
+
+**How to check**
+
+First, check whether the installed driver is prebuilt or DKMS:
+
+```bash
+# Installed package names (whether they contain "-dkms-")
+dpkg -l | grep -E '^ii\s+nvidia-(driver|dkms)-[0-9]+(-open)?\s' | awk '{print $1, $2}'
+
+# Whether DKMS manages it (DKMS shows an nvidia entry)
+dkms status | grep -i nvidia || echo "no nvidia module under DKMS"
+```
+
+More reliably, check directly whether the built `nvidia-peermem.ko` contains the RDMA code (look at the function itself rather than at version numbers or the kind of package). `nvidia-peermem.ko` may be installed as `.ko.zst` (zstd-compressed), and `nm` cannot read compressed files, so decompress it first:
+
+```bash
+mod=$(find /lib/modules/$(uname -r) -name "nvidia-peermem.ko*" | head -1)
+case "$mod" in
+  *.zst) zstd -d -f -o /tmp/nvidia-peermem.ko "$mod"; mod=/tmp/nvidia-peermem.ko ;;
+esac
+nm -u "$mod" 2>/dev/null | grep peer_memory_client
+```
+
+If `ib_register_peer_memory_client` / `ib_unregister_peer_memory_client` are printed, it was built with RDMA support. **If nothing is printed, that `nvidia-peermem.ko` has no RDMA support, and `modprobe` always fails with `Invalid argument`.**
+
+**Switching from prebuilt to DKMS**
+
+> Sources:
+> - [NVIDIA Driver Installation Guide — Ubuntu](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/ubuntu.html) — gives `apt -V install libnvidia-compute nvidia-dkms-open` for compute-only nodes (no GPU rendering). For headless GPU nodes, the DKMS driver is the officially recommended install.
+> - [NVIDIA Driver Installation Guide — Removing the Driver](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/removing-the-driver.html) — the complete uninstall command for Ubuntu (used in step 1 below).
+
+> **Note (package naming)**: Since driver branch 590, the branch number has been removed from the Ubuntu package names (e.g. `nvidia-dkms-open` instead of `nvidia-dkms-590-open`). Installing an unnumbered package (`nvidia-dkms-open`, etc.) while a branch 589 or earlier is still installed fails in `apt install` with a conflict between `nvidia-kernel-common` and `nvidia-kernel-common-<old branch>` (this actually happened). To avoid it, **remove all old packages with wildcards** in step 1 before step 3.
+
+> **Note**: Removing the driver stops the Pods that use the GPU on that node. Stop the Pods that use the GPU first.
+
+If the module turns out to have no RDMA support, switch to the DKMS driver as follows. The order matters: rebuild the driver while MLNX_OFED / DOCA-Host is already installed (see the [CUDA GPUDirect RDMA (Section 4.7)](https://docs.nvidia.com/cuda/gpudirect-rdma/) source above):
+
+```bash
+# 1. Remove every driver package completely (whatever its version)
+#    Source: NVIDIA Driver Installation Guide "Removing the Driver" (Ubuntu 22.04/24.04/26.04)
+sudo apt remove --autoremove --purge -V \
+  cuda-compat\* cuda-drivers\* libnvidia-cfg1\* libnvidia-compute\* \
+  libnvidia-decode\* libnvidia-encode\* libnvidia-extra\* libnvidia-fbc1\* \
+  libnvidia-gl\* libnvidia-gpucomp\* libnvidia-nscq\* libnvsdm\* \
+  libxnvctrl\* nvidia-dkms\* nvidia-driver\* nvidia-fabricmanager\* \
+  nvidia-firmware\* nvidia-headless\* nvidia-imex\* nvidia-kernel\* \
+  nvidia-modprobe\* nvidia-open\* nvidia-persistenced\* nvidia-settings\* \
+  nvidia-xconfig\* xserver-xorg-video-nvidia\*
+
+# 2. Confirm again that MLNX_OFED / DOCA-Host is installed (2-1-2)
+dpkg -l | grep doca-all
+
+# 3. Install the DKMS driver (it is built locally now, and finds
+#    the RDMA symbols of MLNX_OFED)
+sudo apt install -y libnvidia-compute nvidia-dkms-open
+
+# 4. Check the build result (it must be "installed")
+dkms status | grep -i nvidia
+
+# 5. Reboot (required)
+#    Source: NVIDIA Driver Installation Guide "Ubuntu" — "Reboot the System" (# reboot)
+#    dkms install only puts the new .ko on disk; the old modules already loaded
+#    (nvidia / ib_core / mlx5_ib, etc.) are not replaced. Checking without a reboot
+#    gives version mismatch errors such as "NVRM: API mismatch" or "Unknown symbol".
+sudo reboot
+```
+
+After the reboot, verify:
+
+```bash
+# The NVIDIA driver is loaded with the new version
+head -1 /proc/driver/nvidia/version
+
+# nvidia-peermem.ko is built with RDMA support (decompress .ko.zst first)
+mod=$(find /lib/modules/$(uname -r) -name "nvidia-peermem.ko*" | head -1)
+case "$mod" in
+  *.zst) zstd -d -f -o /tmp/nvidia-peermem.ko "$mod"; mod=/tmp/nvidia-peermem.ko ;;
+esac
+nm -u "$mod" | grep peer_memory_client && echo "OK: built with RDMA support" || echo "FAIL"
+
+# ib_core actually exports the symbol (often empty before the reboot)
+grep -w ib_register_peer_memory_client /proc/kallsyms && echo "OK" || echo "FAIL: ib_core not loaded or symbol not exported"
+
+# Finally, modprobe succeeds
+sudo modprobe nvidia-peermem
+
+# The kernel module is loaded
+lsmod | grep nvidia_peermem
+```
+
+> **Note**: This problem does not mean the DOCA-Host install (2-1-2) was wrong. The kind of driver (prebuilt/DKMS) is usually decided when the node is provisioned, independently of the steps in this guide. Check prebuilt/DKMS in this item first.
+
+##### 2-3-2. dmabuf prerequisites
+
+For the dmabuf method to be used, the following conditions must hold. None of them installs anything new in this item: **each only checks what another item should already have installed** (the item that satisfies each condition is noted).
+
+**① The Linux kernel is 6.2 or later** (outside the scope of this guide; a choice of the OS itself)
+
+```bash
+uname -r
+```
+
+Expected: version `6.2` or later.
+
+**② `libibverbs` supports the dmabuf-based memory registration API (`ibv_reg_dmabuf_mr`)** (the DOCA-OFED build of `libibverbs`, installed with `doca-all` in 2-1-2 "DOCA-Host", should support it)
+
+> **Do not check by version number**: the official documentation lists "`libibverbs` 1.14.44 or later" as the requirement, but after DOCA-Host is installed, the package version that `dpkg -l` shows for `libibverbs` (e.g. `2604.0.7-1`) uses its own numbering, different from upstream `rdma-core` (`50.0`, etc.), and cannot simply be compared with `1.14.44`. Check directly that the API symbol used for dmabuf registration exists instead.
+
+```bash
+nm -D $(ldconfig -p | grep libibverbs.so.1 | awk '{print $NF}') | grep dmabuf
+```
+
+Expected: a line containing `ibv_reg_dmabuf_mr` (e.g. `... T ibv_reg_dmabuf_mr@@IBVERBS_1.12`). If nothing is printed, this `libibverbs` does not support dmabuf, and DOCA-Host must be reinstalled.
+
+**③ The NVIDIA driver is `nvidia-open` (Open Kernel Module)** (satisfied by installing `nvidia-dkms-open` in 2-3-1)
+
+```bash
+head -1 /proc/driver/nvidia/version
+```
+
+Expected: the output contains `Open Kernel Module` (e.g. `NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.xx.xx  ...`). If it does not, a driver that is not the Open Kernel Module is installed, and it must be replaced with the `-open` one.
+
+> **Note**: The CUDA Toolkit that builds the application must also support dmabuf export. That is not part of the host kernel layer, so this guide does not cover it (in a Pod, the CUDA in the image is used).
+
+##### 2-3-3. Persistence and post-installation actions
+
+**Persistence Mode**: to reduce the latency at application start, enable the GPU Persistence Mode:
+
+```bash
+sudo nvidia-smi -pm 1
+```
+
+> **Note**: `nvidia-smi -pm 1` changes only the **runtime state** of the driver and is **cleared by a reboot** (volatile). To make it permanent, use the **Persistence Daemon** (`nvidia-persistenced`) below. The official documentation recommends the Persistence Daemon over the Persistence Mode, and when the daemon is `active (running)`, running `nvidia-smi -pm 1` by hand is unnecessary. It is enabled here as a temporary measure for checking.
+
+**Post-installation actions**
+
+> Source: [NVIDIA Driver Installation Guide — Post-installation Actions](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/post-installation-actions.html). It lists three things to do by hand after installing or switching the driver.
+
+1. **Check the Persistence Daemon**: a user-space daemon that keeps the driver state. The official documentation says that the Persistence Daemon is better than the Persistence Mode (`nvidia-smi -pm 1`). The systemd preset shipped with the package enables it automatically, so only check that it runs:
+
+   ```bash
+   systemctl status nvidia-persistenced
+   ```
+
+   If it is `enabled`/`active (running)`, nothing more is needed.
+
+2. **Check the driver version**:
+
+   ```bash
+   cat /proc/driver/nvidia/version
+   ```
+
+3. **Remove the local repository**: only needed if the driver was installed from a local repository (a downloaded `.deb` installed with `dpkg -i`): `apt remove --purge nvidia-driver-local-repo*`. It does not apply when the driver is installed from an apt repository, as in 2-3-1.
+
+##### 2-3-4. GPU BAR1 size
+
+GPU memory buffers are mapped through the BAR1 space. Some GPUs (RTX series, etc.) have a small BAR1, around 256 MiB; if it is too small, DOCA mmap cannot map the GPU memory buffer to the NIC and the application exits with an error.
+
+```bash
+nvidia-smi -q | grep -i bar -A 3
+```
+
+Expected: a large enough Total (32 GB for L4 and 128 GB for A100 are common).
+If it is too small, enable "Resizable BAR" in the BIOS (done by hand: BIOS settings).
+
+##### 2-3-5. Running without root privileges
+
+DOCA GPUNetIO samples/applications that use Ethernet depend on DOCA Flow, so they must run with `sudo` or as root.
+
+The Verbs / RDMA / DMA samples, on the other hand, can run without root once a driver option is enabled:
+
+```bash
+cat <<EOF | sudo tee /etc/modprobe.d/nvidia.conf
+options nvidia NVreg_RegistryDwords="PeerMappingOverride=1;"
+EOF
+```
+
+A cold reboot is needed after the change.
+
+Verify:
+
+```bash
+grep RegistryDwords /proc/driver/nvidia/params
+```
 
 #### 2-4. SR-IOV VFs
 
@@ -913,6 +1459,21 @@ systemctl status sriov-vf@${PF_NAME}.service --no-pager | grep Active
 ```
 
 `make verify-setup` checks the `ExecStart` and `is-enabled` lines on every worker node, in its `[2-4-2]` lines.
+
+#### 2-5. Settings to redo after a reboot
+
+The following steps of this chapter write directly to **the running kernel, the PCI configuration space, or the runtime state of the driver**, so they are **lost on a reboot**. The table shows whether each needs to be made persistent, and how.
+
+| Setting | Volatile command | How to make it persistent | Needed |
+|---|---|---|---|
+| RoCE port link up (2-1-4) | `sudo ip link set <iface> up` | netplan `99-roce-linkup.yaml` (2-1-4) | **Required** (steps given) |
+| ACS disabled (2-2-1) | `sudo setpci -s <bridge> ECAP_ACS+0x6.w=0000` | Disable ACS in the BIOS | Only where ACS is enabled |
+| GPU Persistence Mode (2-3-3) | `sudo nvidia-smi -pm 1` | Enable the Persistence Daemon (`nvidia-persistenced`) | Not needed if the daemon is `active` |
+| VF creation, and the MAC and MTU of the VFs (2-4-1) | `sriov-vf-create.sh` | The systemd service (2-4-2) | **Required** (steps given) |
+
+> **For comparison (what a reboot keeps)**: `mlxconfig set` (LINK_TYPE / KEEP_*_LINK_UP / SRIOV_EN / NUM_OF_VFS) writes to the NIC firmware (NVRAM), so it survives a cold reboot. `/etc/modprobe.d/nvidia.conf` and GRUB's `iommu=off` are configuration files on disk and persist. APT packages (`doca-all` / `nvidia-dkms-open`, etc.) persist too.
+
+> **Note**: Whether the module loaded with `modprobe nvidia-peermem` in 2-3-1 is loaded again after a reboot is not confirmed yet. The verification script ([4-2](#4-2-verification-script)) checks that it is loaded.
 
 ### 3. Cluster setup
 
